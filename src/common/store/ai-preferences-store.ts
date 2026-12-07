@@ -26,6 +26,7 @@ export interface AiPreferencesModel {
   codexApiModel: string;
   codexApiReasoningEffort: string;
   codexApiServiceTier: AiApiServiceTier;
+  piSpeed: AiApiServiceTier;
   piModel: string;
   piReasoningEffort: string;
   claudeModel: string;
@@ -47,6 +48,7 @@ export class AiPreferencesStore extends Common.Store.ExtensionStore<AiPreference
   codexApiModel = CODEX_API_MODELS[0].id;
   codexApiReasoningEffort = "low";
   codexApiServiceTier: AiApiServiceTier = "default";
+  piSpeed: AiApiServiceTier = "default";
   piModel = "";
   piReasoningEffort = "";
   claudeModel = "";
@@ -70,6 +72,7 @@ export class AiPreferencesStore extends Common.Store.ExtensionStore<AiPreference
         codexApiModel: CODEX_API_MODELS[0].id,
         codexApiReasoningEffort: "low",
         codexApiServiceTier: "default",
+        piSpeed: "default",
         piModel: "",
         piReasoningEffort: "",
         claudeModel: "",
@@ -91,6 +94,7 @@ export class AiPreferencesStore extends Common.Store.ExtensionStore<AiPreference
       codexApiModel: observable,
       codexApiReasoningEffort: observable,
       codexApiServiceTier: observable,
+      piSpeed: observable,
       piModel: observable,
       piReasoningEffort: observable,
       claudeModel: observable,
@@ -132,6 +136,7 @@ export class AiPreferencesStore extends Common.Store.ExtensionStore<AiPreference
     this.codexApiReasoningEffort = CODEX_API_REASONING_EFFORTS.includes(codexApiReasoningEffort)
       ? codexApiReasoningEffort
       : "low";
+    this.piSpeed = data?.piSpeed === "fast" || data?.piSpeed === "ultrafast" ? data.piSpeed : "default";
     this.piModel = typeof data?.piModel === "string" ? data.piModel : "";
     const piReasoningEffort = data?.piReasoningEffort ?? "";
     this.piReasoningEffort = PI_REASONING_EFFORTS.includes(piReasoningEffort) ? piReasoningEffort : "";
@@ -203,6 +208,7 @@ export class AiPreferencesStore extends Common.Store.ExtensionStore<AiPreference
       codexApiModel: this.codexApiModel,
       codexApiReasoningEffort: this.codexApiReasoningEffort,
       codexApiServiceTier: this.codexApiServiceTier,
+      piSpeed: this.piSpeed,
       piModel: this.piModel,
       piReasoningEffort: this.piReasoningEffort,
       claudeModel: this.claudeModel,

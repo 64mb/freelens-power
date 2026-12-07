@@ -3,7 +3,13 @@ import { runInAction } from "mobx";
 import { observer } from "mobx-react";
 import { useEffect, useRef, useState } from "react";
 import { AI_API_KEY_SET_CHANNEL, AI_API_KEY_STATUS_CHANNEL, type AiApiKeyStatus } from "../../common/ai";
-import { AI_MODELS_CHANNEL, type AiModel, CODEX_API_MODELS, piModelLabel } from "../../common/ai-models";
+import {
+  AI_MODELS_CHANNEL,
+  type AiModel,
+  CODEX_API_MODELS,
+  piModelLabel,
+  piSupportsServiceTier,
+} from "../../common/ai-models";
 import { AiPreferencesStore } from "../../common/store/ai-preferences-store";
 import { AiIcon } from "../ai-icon";
 import { AiProviderIcon } from "../ai-provider-icon";
@@ -176,7 +182,13 @@ export const AiPreferences = observer(() => {
       : isClaude
         ? preferences.claudeReasoningEffort
         : preferences.reasoningEffort;
-  const currentSpeed = isApi ? preferences.codexApiServiceTier : isClaude ? preferences.claudeSpeed : preferences.speed;
+  const currentSpeed = isApi
+    ? preferences.codexApiServiceTier
+    : isClaude
+      ? preferences.claudeSpeed
+      : isPi
+        ? (preferences.piSpeed ?? "default")
+        : preferences.speed;
   const modelOptions = withCurrent(
     [
       ...(!isPi && !isApi ? [{ value: "", label: `${providerLabel} default` }] : []),
@@ -342,7 +354,7 @@ export const AiPreferences = observer(() => {
           />
         </div>
       </div>
-      {!isPi && (
+      {(!isPi || piSupportsServiceTier(currentModel)) && (
         <div className="power-settings-row" style={rowStyle}>
           <div style={{ minWidth: 0 }}>
             <label htmlFor="power-ai-speed">Speed</label>
@@ -366,6 +378,7 @@ export const AiPreferences = observer(() => {
                 if (!option) return;
                 if (isApi && ["default", "fast", "ultrafast"].includes(option.value))
                   preferences.codexApiServiceTier = option.value as "default" | "fast" | "ultrafast";
+                else if (isPi) preferences.piSpeed = option.value as "default" | "fast" | "ultrafast";
                 else if (isClaude) preferences.claudeSpeed = option.value as "default" | "fast";
                 else preferences.speed = option.value as "default" | "fast" | "ultrafast";
               }}

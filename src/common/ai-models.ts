@@ -13,12 +13,14 @@ export interface AiModel {
 
 export function piModelLabel(id: string): string | undefined {
   const model = id.split("/").at(-1);
+  if (model === "gpt-6.2-sol") return "GPT-6.2 Sol";
   if (model === "glm-5-3") return "GLM 5.3";
   if (model === "deepseek-v4-flash") return "DeepSeek V4 Flash";
   return undefined;
 }
 
 export function piModelEfforts(id: string): string[] {
+  if (piModelLabel(id) === "GPT-6.2 Sol") return ["minimal", "low", "medium", "high", "xhigh"];
   if (piModelLabel(id) === "DeepSeek V4 Flash") return ["off", "minimal", "low", "medium", "high", "xhigh"];
   if (piModelLabel(id) === "GLM 5.3") return ["low", "high", "max"];
   return [];
@@ -41,3 +43,7 @@ export const CODEX_API_MODELS: AiModel[] = [
   },
   ...CODEX_62_MODELS,
 ];
+
+export function piSupportsServiceTier(model: string): boolean {
+  return model === "openai/gpt-6.2-sol" || model === "openai-codex/gpt-6.2-sol";
+}

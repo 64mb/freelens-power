@@ -570,7 +570,10 @@ export async function runAiChat(
     ) ||
     !request.context ||
     (!["default", "fast"].includes(request.speed) &&
-      !(request.speed === "ultrafast" && (request.provider === undefined || request.provider === "codex"))) ||
+      !(
+        request.speed === "ultrafast" &&
+        (request.provider === undefined || request.provider === "codex" || request.provider === "pi")
+      )) ||
     typeof request.model !== "string" ||
     (request.reasoningEffort !== undefined &&
       (typeof request.reasoningEffort !== "string" ||
@@ -666,7 +669,12 @@ export async function runAiChat(
                       request.model,
                       request.reasoningEffort,
                       finalAnswer ? finalAnswerSchema : schema,
-                      await writePiResponseExtension(directory!, finalAnswer ? finalAnswerSchema : schema),
+                      await writePiResponseExtension(
+                        directory!,
+                        finalAnswer ? finalAnswerSchema : schema,
+                        request.model,
+                        request.speed,
+                      ),
                     )
                   : codexAiArguments(request.model, request.speed, directory!, request.reasoningEffort),
               provider === "pi"

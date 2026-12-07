@@ -12,7 +12,7 @@ import {
   validAiRequestId,
 } from "../common/ai";
 import { AI_CANCEL_CHANNEL } from "../common/ai-extras";
-import { piModelEfforts } from "../common/ai-models";
+import { piModelEfforts, piSupportsServiceTier } from "../common/ai-models";
 import { AiPreferencesStore } from "../common/store/ai-preferences-store";
 import { aiFailureCode, runAiChat } from "./ai";
 import { aiApiKeyStatus, setAiApiKey } from "./ai-api-key";
@@ -83,11 +83,15 @@ export function startAiIpc(): () => void {
                   ? preferences.claudeModel
                   : preferences.model,
           speed:
-            preferences.provider === "codex-api" || preferences.provider === "pi"
+            preferences.provider === "codex-api"
               ? "default"
-              : preferences.provider === "claude"
-                ? preferences.claudeSpeed
-                : preferences.speed,
+              : preferences.provider === "pi"
+                ? piSupportsServiceTier(preferences.piModel)
+                  ? (preferences.piSpeed ?? "default")
+                  : "default"
+                : preferences.provider === "claude"
+                  ? preferences.claudeSpeed
+                  : preferences.speed,
           reasoningEffort:
             preferences.provider === "codex-api"
               ? preferences.codexApiReasoningEffort
