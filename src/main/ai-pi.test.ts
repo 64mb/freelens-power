@@ -319,7 +319,7 @@ describe("Pi read-only CLI", () => {
   });
 
   it.each([
-    ["openai", "openai-responses", "fast", "fast"],
+    ["openai", "openai-responses", "fast", "priority"],
     ["openai-codex", "openai-codex-responses", "fast", "priority"],
     ["openai-codex", "openai-codex-responses", "ultrafast", "ultrafast"],
     ["openai", "openai-responses", "default", undefined],

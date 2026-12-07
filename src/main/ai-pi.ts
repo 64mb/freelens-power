@@ -51,13 +51,7 @@ export async function writePiResponseExtension(
   speed: AiApiServiceTier = "default",
 ): Promise<string> {
   const tier =
-    piSupportsServiceTier(model) && speed !== "default"
-      ? speed === "ultrafast"
-        ? "ultrafast"
-        : model.startsWith("openai-codex/")
-          ? "priority"
-          : "fast"
-      : null;
+    piSupportsServiceTier(model) && speed !== "default" ? (speed === "ultrafast" ? "ultrafast" : "priority") : null;
   const path = join(directory, "freelens-response.mjs");
   await writeFile(
     path,

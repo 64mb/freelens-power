@@ -192,7 +192,13 @@ export const AiPreferences = observer(() => {
   const modelOptions = withCurrent(
     [
       ...(!isPi && !isApi ? [{ value: "", label: `${providerLabel} default` }] : []),
-      ...models.map((model) => ({ value: model.id, label: model.label })),
+      ...models.map((model) => ({
+        value: model.id,
+        label:
+          isPi && models.some((other) => other.id !== model.id && other.label === model.label)
+            ? `${model.label} (${model.id.split("/")[0]})`
+            : model.label,
+      })),
     ],
     currentModel,
     isPi ? (piModelLabel(currentModel) ?? "Select a configured Pi model") : currentModel,
