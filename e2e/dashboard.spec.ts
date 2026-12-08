@@ -189,15 +189,31 @@ async function checkDashboardScrollbars(info: TestInfo) {
           );
           const control = controls[0] as Electron.WebContentsView | undefined;
           if (!control) return null;
-          const pressed = await control.webContents.executeJavaScript(
-            'document.querySelector("button")?.getAttribute("aria-pressed")',
+          const state = await control.webContents.executeJavaScript(
+            '(() => { const button = document.querySelector("button"); return button ? { pressed: button.getAttribute("aria-pressed"), background: getComputedStyle(button).backgroundColor } : null; })()',
           );
+          if (!state) return null;
           if (args.click)
             await control.webContents.executeJavaScript('document.querySelector("button")?.click()', true);
-          return { pressed, bounds: control.getBounds(), window: floating.getContentBounds(), count: controls.length };
+          return {
+            ...state,
+            bounds: control.getBounds(),
+            window: floating.getContentBounds(),
+            count: controls.length,
+          };
         },
         { url, click },
       );
+    const light = info.project.name.startsWith("light");
+    await session.app.evaluate(
+      ({ nativeTheme }, theme) => {
+        nativeTheme.themeSource = theme === "dark" ? "dark" : "light";
+      },
+      light ? "dark" : "light",
+    );
+    await expect
+      .poll(async () => (await refreshControl())?.background)
+      .toBe(light ? "rgb(245, 246, 248)" : "rgb(41, 45, 50)");
     await expect.poll(async () => (await refreshControl())?.pressed).toBe("false");
     const control = (await refreshControl())!;
     expect(control.count).toBe(1);

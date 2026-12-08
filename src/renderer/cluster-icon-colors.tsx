@@ -131,7 +131,7 @@ export function IconColorPicker({
         disabled={disabled}
         onClick={() => changeOpen(!open)}
       >
-        <code>{value}</code>
+        <code style={{ color: "inherit" }}>{value}</code>
         <span className="power-icon-palette-well" style={{ backgroundColor: value }} aria-hidden="true" />
       </button>
       {open && (

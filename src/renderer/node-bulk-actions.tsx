@@ -309,7 +309,7 @@ export function NodeBulkToolbar({
             <ul>
               {nodes.map((node) => (
                 <li key={node.uid}>
-                  <code>{node.name}</code>
+                  <code style={{ color: "inherit" }}>{node.name}</code>
                 </li>
               ))}
             </ul>
@@ -461,7 +461,7 @@ export function NodeBulkToolbar({
                 <ul>
                   {job.nodes.map((node) => (
                     <li key={node.uid}>
-                      <code>{node.name}</code> · <NodeStatusBadge status={node.status} />
+                      <code style={{ color: "inherit" }}>{node.name}</code> · <NodeStatusBadge status={node.status} />
                       {node.message && <> · {node.message}</>}
                     </li>
                   ))}
