@@ -25,6 +25,17 @@ describe("Pi local model catalog", () => {
     ]);
   });
 
+  it("discovers Sol routes with the supported reasoning range", () => {
+    expect(parsePiAiModels("openai-codex gpt-6.2-sol 1M 64K yes yes")).toEqual([
+      {
+        id: "openai-codex/gpt-6.2-sol",
+        label: "GPT-6.2 Sol",
+        reasoningEfforts: ["minimal", "low", "medium", "high", "xhigh"],
+        defaultReasoningEffort: "",
+      },
+    ]);
+  });
+
   it("ignores duplicate rows, diagnostics and malformed identifiers", () => {
     expect(
       parsePiAiModels(

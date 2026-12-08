@@ -1,7 +1,9 @@
 import { mkdir, open, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { PI_REASONING_EFFORTS } from "../common/ai-models";
+import { PI_REASONING_EFFORTS, piSupportsServiceTier } from "../common/ai-models";
+
+import type { AiApiServiceTier } from "../common/ai";
 
 class PiMissingCredentialError extends Error {}
 
@@ -42,7 +44,14 @@ export function piAiArguments(
   return args;
 }
 
-export async function writePiResponseExtension(directory: string, responseSchema: unknown): Promise<string> {
+export async function writePiResponseExtension(
+  directory: string,
+  responseSchema: unknown,
+  model = "",
+  speed: AiApiServiceTier = "default",
+): Promise<string> {
+  const tier =
+    piSupportsServiceTier(model) && speed !== "default" ? (speed === "ultrafast" ? "ultrafast" : "priority") : null;
   const path = join(directory, "freelens-response.mjs");
   await writeFile(
     path,
@@ -56,6 +65,10 @@ export async function writePiResponseExtension(directory: string, responseSchema
       }
     });
     pi.on("before_provider_request", (event, ctx) => {
+      const tier = ${JSON.stringify(tier)};
+      if (tier && ctx.model?.provider + "/" + ctx.model?.id === ${JSON.stringify(model)} &&
+          (ctx.model.api === "openai-responses" || ctx.model.api === "openai-codex-responses"))
+        return { ...event.payload, service_tier: tier };
       if (ctx.model?.api === "openai-completions")
         return { ...event.payload, tool_choice: { type: "function", function: { name: "freelens_response" } } };
     });

@@ -318,6 +318,29 @@ describe("Pi read-only CLI", () => {
     }
   });
 
+  it.each([
+    ["openai", "openai-responses", "fast", "priority"],
+    ["openai-codex", "openai-codex-responses", "fast", "priority"],
+    ["openai-codex", "openai-codex-responses", "ultrafast", "ultrafast"],
+    ["openai", "openai-responses", "default", undefined],
+  ] as const)("applies Pi speed only to the selected Sol route (%s %s %s)", async (provider, api, speed, tier) => {
+    const directory = await mkdtemp(join(tmpdir(), "pi-speed-test-"));
+    try {
+      const path = await writePiResponseExtension(directory, {}, `${provider}/gpt-6.2-sol`, speed);
+      const source = await readFile(path, "utf8");
+      const on = vi.fn();
+      new Function(source.replace("export default function", "return function"))()({ registerTool: vi.fn(), on });
+      const hook = on.mock.calls[0][1];
+      const event = { payload: { model: "gpt-6.2-sol" } };
+      expect(hook(event, { model: { provider, api, id: "gpt-6.2-sol" } })).toEqual(
+        tier ? { ...event.payload, service_tier: tier } : undefined,
+      );
+      expect(hook(event, { model: { provider: "example", api, id: "gpt-6.2-sol" } })).toBeUndefined();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("accepts exactly one successful controlled response tool and rejects unexpected executions", () => {
     const response = { tool: null, text: "Ready" };
     const assistant = {

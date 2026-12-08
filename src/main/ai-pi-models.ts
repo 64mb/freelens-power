@@ -27,8 +27,9 @@ export function parsePiAiModels(output: string): AiModel[] {
     const id = `${provider}/${model}`;
     const label = piModelLabel(id);
     if (!label) continue;
-    if (seen.has(label)) continue;
-    seen.add(label);
+    const key = label === "GPT-6.2 Sol" ? id : label;
+    if (seen.has(key)) continue;
+    seen.add(key);
     models.push({
       id,
       label,
