@@ -11,10 +11,8 @@
   const style = (element: HTMLElement, values: Record<string, string>) => {
     for (const [property, value] of Object.entries(values)) element.style.setProperty(property, value, "important");
   };
-  const theme =
-    typeof process === "undefined"
-      ? undefined
-      : process.argv?.find((arg) => arg.startsWith("--freelens-power-dashboard-theme="))?.split("=")[1];
+  const sandboxProcess = (globalThis as { process?: { argv?: string[] } }).process;
+  const theme = sandboxProcess?.argv?.find((arg) => arg.startsWith("--freelens-power-dashboard-theme="))?.split("=")[1];
   const dark =
     theme === "dark" || (theme !== "light" && (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false));
   style(overlay, {
