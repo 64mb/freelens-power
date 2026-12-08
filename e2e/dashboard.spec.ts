@@ -194,10 +194,29 @@ async function checkDashboardScrollbars(info: TestInfo) {
           );
           if (args.click)
             await control.webContents.executeJavaScript('document.querySelector("button")?.click()', true);
-          return { pressed, bounds: control.getBounds(), window: floating.getContentBounds(), count: controls.length };
+          const background = await control.webContents.executeJavaScript(
+            'getComputedStyle(document.querySelector("button")).backgroundColor',
+          );
+          return {
+            pressed,
+            background,
+            bounds: control.getBounds(),
+            window: floating.getContentBounds(),
+            count: controls.length,
+          };
         },
         { url, click },
       );
+    const light = info.project.name.startsWith("light");
+    await session.app.evaluate(
+      ({ nativeTheme }, theme) => {
+        nativeTheme.themeSource = theme === "dark" ? "dark" : "light";
+      },
+      light ? "dark" : "light",
+    );
+    await expect
+      .poll(async () => (await refreshControl())?.background)
+      .toBe(light ? "rgb(245, 246, 248)" : "rgb(41, 45, 50)");
     await expect.poll(async () => (await refreshControl())?.pressed).toBe("false");
     const control = (await refreshControl())!;
     expect(control.count).toBe(1);

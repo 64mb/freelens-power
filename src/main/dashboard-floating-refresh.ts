@@ -4,7 +4,12 @@ import { ACCENT_COLOR_OPTIONS, AppearancePreferencesStore } from "../common/stor
 
 const toggleUrl = "https://freelens-power.invalid/dashboard-toggle-refresh";
 
-export function createDashboardFloatingRefresh(window: BrowserWindow, enabled: boolean, toggle: () => void) {
+export function createDashboardFloatingRefresh(
+  window: BrowserWindow,
+  enabled: boolean,
+  toggle: () => void,
+  theme?: "light" | "dark",
+) {
   const view = new WebContentsView({
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });
@@ -12,6 +17,7 @@ export function createDashboardFloatingRefresh(window: BrowserWindow, enabled: b
   const preferences = AppearancePreferencesStore.getInstanceOrCreate<AppearancePreferencesStore>();
   let disposed = false;
   let selected = enabled;
+  const isDark = () => (theme === undefined ? nativeTheme.shouldUseDarkColors : theme === "dark");
   let previous = "";
   let tooltip: WebContentsView | undefined;
   let tooltipAttached = false;
@@ -29,7 +35,7 @@ export function createDashboardFloatingRefresh(window: BrowserWindow, enabled: b
   };
   const renderTooltip = () => {
     if (!tooltip || tooltip.webContents.isDestroyed()) return;
-    const dark = nativeTheme.shouldUseDarkColors;
+    const dark = isDark();
     const label = selected ? "Disable refresh" : "Enable refresh (10s)";
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;background:transparent;overflow:hidden;font-family:Arial,sans-serif}.Tooltip{position:absolute;right:12px;top:0;border-radius:3px;padding:6.5px;background:${dark ? "#1e2124" : "#f1f1f1"};color:${dark ? "#ffffff" : "#222222"};font-size:13px;font-weight:normal;white-space:nowrap;box-shadow:0 8px 16px rgba(0,0,0,.24);pointer-events:none}</style></head><body><div class="Tooltip" role="tooltip">${label}</div></body></html>`;
     void tooltip.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
@@ -76,7 +82,7 @@ export function createDashboardFloatingRefresh(window: BrowserWindow, enabled: b
   };
   const render = () => {
     if (disposed || contents.isDestroyed()) return;
-    const dark = nativeTheme.shouldUseDarkColors;
+    const dark = isDark();
     const accent = preferences.enabled
       ? (ACCENT_COLOR_OPTIONS.find((option) => option.value === preferences.accentColor)?.color ?? "#7060e8")
       : "#00a7a0";
@@ -112,6 +118,10 @@ html,body,form{margin:0;width:100%;height:100%;overflow:hidden;background:transp
   layout();
   render();
   return {
+    setTheme(value: "light" | "dark") {
+      theme = value;
+      render();
+    },
     update(value: boolean) {
       selected = value;
       render();

@@ -114,8 +114,8 @@ vi.mock("electron", async () => {
   };
 });
 vi.mock("./dashboard-floating-refresh", () => ({
-  createDashboardFloatingRefresh: (_window: unknown, enabled: boolean, toggle: () => void) => {
-    const control = { enabled, toggle, update: vi.fn(), dispose: vi.fn() };
+  createDashboardFloatingRefresh: (_window: unknown, enabled: boolean, toggle: () => void, theme?: string) => {
+    const control = { enabled, toggle, theme, setTheme: vi.fn(), update: vi.fn(), dispose: vi.fn() };
     mocks.refreshControls.push(control);
     return control;
   },
@@ -186,6 +186,38 @@ beforeEach(() => {
     async () => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } }),
   );
 });
+it("uses the Freelens theme for new and existing dashboard surfaces", async () => {
+  const dispose = startDashboardViews();
+  const owner = event();
+  const setTheme = mocks.handlers.get("freelens-power:dashboard-views:theme");
+  try {
+    setTheme(owner, "light");
+    await mocks.handlers.get(sync)(owner, payload);
+    const container = mocks.window.contentView.addChildView.mock.calls[0][0];
+    const skeleton = container.addChildView.mock.calls[1][0];
+    expect(skeleton.setBackgroundColor).toHaveBeenLastCalledWith("#ffffff");
+    expect(mocks.views[0].options.webPreferences.additionalArguments).toEqual([
+      "--freelens-power-dashboard-theme=light",
+    ]);
+    await mocks.handlers.get("freelens-power:dashboard-views:pin")(owner, { id: "site", pinned: true });
+    const floating = mocks.floating[0].contentView.addChildView.mock.calls[0][0];
+    const refresh = mocks.refreshControls[0];
+    expect(refresh.theme).toBe("light");
+    expect(floating.setBackgroundColor).toHaveBeenLastCalledWith("#ffffff");
+    setTheme({ ...owner, senderFrame: { url: "https://example.com" } }, "dark");
+    expect(refresh.setTheme).not.toHaveBeenCalled();
+    setTheme(owner, "dark");
+    expect(refresh.setTheme).toHaveBeenLastCalledWith("dark");
+    expect(skeleton.setBackgroundColor).toHaveBeenLastCalledWith("#202124");
+    expect(floating.setBackgroundColor).toHaveBeenLastCalledWith("#202124");
+    expect(mocks.views[0].webContents.executeJavaScript).toHaveBeenCalledWith(
+      'document.dispatchEvent(new Event("freelens-power:dashboard:theme-dark"))',
+    );
+  } finally {
+    dispose();
+  }
+});
+
 it("masks actual loading, preserves loaded caches and ends skeleton state on failure without revealing hidden cards", async () => {
   let finish!: () => void;
   mocks.nextLoad = new Promise<void>((resolve) => {
@@ -425,6 +457,7 @@ it("accepts only the dashboard top frame and configured card URLs", () => {
   expect(mocks.views).toHaveLength(1);
   const view = mocks.views[0];
   expect(view.options.webPreferences).toEqual({
+    additionalArguments: [],
     nodeIntegration: false,
     nodeIntegrationInSubFrames: false,
     contextIsolation: true,

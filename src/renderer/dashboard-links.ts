@@ -1,12 +1,20 @@
 import { Common, Renderer } from "@freelensapp/extensions";
+import { reaction } from "mobx";
 import { sanitizeDashboardCards } from "../common/dashboard";
-import { DASHBOARD_VIEWS_OPEN } from "../common/dashboard-views";
+import { DASHBOARD_VIEWS_OPEN, DASHBOARD_VIEWS_THEME } from "../common/dashboard-views";
 import { EXTENSION_ID } from "../common/extension-info";
 import { DashboardPreferencesStore } from "../common/store/dashboard-preferences-store";
 import { ipcRenderer } from "./ipc";
 
 export function startDashboardLinks(): () => void {
   let stopped = false;
+  const stopTheme = reaction(
+    () => Renderer.Theme?.activeTheme?.get()?.type,
+    (theme) => {
+      if (theme === "light" || theme === "dark") void ipcRenderer.invoke(DASHBOARD_VIEWS_THEME, theme).catch(() => {});
+    },
+    { fireImmediately: true },
+  );
   const dispose = Renderer.Catalog.catalogEntities.addOnBeforeRun(async (event) => {
     const entity = event.target;
     if (
@@ -31,6 +39,7 @@ export function startDashboardLinks(): () => void {
   });
   return () => {
     stopped = true;
+    stopTheme();
     dispose();
   };
 }

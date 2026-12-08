@@ -31,6 +31,18 @@ it("masks website paint without removing content from layout and restores websit
   document.body.style.removeProperty("opacity");
 });
 
+it("recolors the loading cover when Freelens switches themes", async () => {
+  await import("./dashboard-preload");
+  const cover = document.querySelector<HTMLElement>("freelens-power-loading")!;
+  const bar = cover.shadowRoot!.querySelector("div")!;
+  document.dispatchEvent(new Event("freelens-power:dashboard:theme-dark"));
+  expect(cover.style.background).toBe("rgb(32, 33, 36)");
+  expect(bar.style.background).toBe("rgb(57, 59, 64)");
+  document.dispatchEvent(new Event("freelens-power:dashboard:theme-light"));
+  expect(cover.style.background).toBe("rgb(255, 255, 255)");
+  expect(bar.style.background).toBe("rgb(232, 233, 235)");
+});
+
 it("installs the mask as soon as the parser creates the document root and supports subsequent preparation", async () => {
   document.documentElement.remove();
   await import("./dashboard-preload");

@@ -11,7 +11,12 @@
   const style = (element: HTMLElement, values: Record<string, string>) => {
     for (const [property, value] of Object.entries(values)) element.style.setProperty(property, value, "important");
   };
-  const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  const theme =
+    typeof process === "undefined"
+      ? undefined
+      : process.argv?.find((arg) => arg.startsWith("--freelens-power-dashboard-theme="))?.split("=")[1];
+  const dark =
+    theme === "dark" || (theme !== "light" && (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false));
   style(overlay, {
     position: "fixed",
     inset: "0",
@@ -38,6 +43,14 @@
     });
     shadow.append(bar);
   }
+  const setTheme = (dark: boolean) => {
+    style(overlay, { background: dark ? "#202124" : "#ffffff" });
+    for (const bar of shadow.querySelectorAll("div")) style(bar, { background: dark ? "#393b40" : "#e8e9eb" });
+  };
+  const useLight = () => setTheme(false);
+  const useDark = () => setTheme(true);
+  document.addEventListener("freelens-power:dashboard:theme-light", useLight);
+  document.addEventListener("freelens-power:dashboard:theme-dark", useDark);
   const animations: Animation[] = [];
   let preparing = false;
   const restore = (element: HTMLElement) => {
@@ -110,6 +123,8 @@
   document.addEventListener("freelens-power:dashboard:prepared", release);
   window.addEventListener("pagehide", () => {
     release();
+    document.removeEventListener("freelens-power:dashboard:theme-light", useLight);
+    document.removeEventListener("freelens-power:dashboard:theme-dark", useDark);
     document.removeEventListener("freelens-power:dashboard:preparing", prepare);
     document.removeEventListener("freelens-power:dashboard:prepared", release);
   });

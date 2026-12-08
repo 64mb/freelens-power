@@ -1,3 +1,4 @@
+export const DASHBOARD_VIEWS_THEME = "freelens-power:dashboard-views:theme";
 export const DASHBOARD_VIEWS_SYNC = "freelens-power:dashboard-views:sync";
 export const DASHBOARD_VIEWS_RELOAD = "freelens-power:dashboard-views:reload";
 export const DASHBOARD_VIEWS_CLEAR = "freelens-power:dashboard-views:clear";

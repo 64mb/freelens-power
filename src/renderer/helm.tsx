@@ -707,7 +707,7 @@ function Section({
                         userSelect: "text",
                       }}
                     >
-                      <code>{detail.content}</code>
+                      <code style={{ color: "inherit" }}>{detail.content}</code>
                     </pre>
                   ) : (
                     <HelmCodeView

@@ -24,6 +24,7 @@ import {
   DASHBOARD_VIEWS_OPEN,
   DASHBOARD_VIEWS_PIN,
   DASHBOARD_VIEWS_PINNED,
+  DASHBOARD_VIEWS_THEME,
   type DashboardSiteIcon,
 } from "../common/dashboard-views";
 import { DashboardPreferencesStore } from "../common/store/dashboard-preferences-store";
@@ -79,18 +80,25 @@ function rectangle(value: unknown): Rectangle | undefined {
   return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
 }
 
-function createDashboardSkeleton() {
+type DashboardTheme = "light" | "dark";
+
+function createDashboardSkeleton(theme?: DashboardTheme) {
   const view = new View();
-  view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#202124" : "#ffffff");
   const bars = Array.from({ length: 4 }, () => {
     const bar = new View();
-    bar.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#393b40" : "#e8e9eb");
     bar.setBorderRadius(6);
     view.addChildView(bar);
     return bar;
   });
+  const setTheme = (next?: DashboardTheme) => {
+    const dark = next === undefined ? nativeTheme.shouldUseDarkColors : next === "dark";
+    view.setBackgroundColor(dark ? "#202124" : "#ffffff");
+    for (const bar of bars) bar.setBackgroundColor(dark ? "#393b40" : "#e8e9eb");
+  };
+  setTheme(theme);
   return {
     view,
+    setTheme,
     layout: (width: number, height: number) => {
       view.setBounds({ x: 0, y: 0, width, height });
       bars.forEach((bar, index) => {
@@ -138,6 +146,7 @@ type CardView = {
   refreshGeneration?: number;
   floating?: BrowserWindow;
   floatingStyles?: WebsiteStyleState;
+  floatingSkeleton?: ReturnType<typeof createDashboardSkeleton>;
   floatingRefresh?: ReturnType<typeof createDashboardFloatingRefresh>;
   floatingPreparation?: {
     refresh: () => Promise<boolean>;
@@ -588,6 +597,17 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
       ),
     refreshTimers,
   );
+  const themes = new WeakMap<WebContents, DashboardTheme>();
+  const applyCoverTheme = (contents: WebContents, theme?: DashboardTheme) => {
+    if (!theme || contents.isDestroyed()) return;
+    void contents.mainFrame
+      .executeJavaScript(`document.dispatchEvent(new Event("freelens-power:dashboard:theme-${theme}"))`)
+      .catch(() => {});
+  };
+  const themeArguments = (sender: WebContents) => {
+    const theme = themes.get(sender);
+    return theme ? [`--freelens-power-dashboard-theme=${theme}`] : [];
+  };
   const trustedRenderer = (event: IpcMainInvokeEvent) =>
     event.senderFrame === event.sender.mainFrame &&
     rendererUrl(event.senderFrame?.url ?? "") &&
@@ -596,6 +616,17 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
     event.senderFrame === event.sender.mainFrame &&
     dashboardUrl(event.senderFrame?.url ?? "") &&
     dashboardUrl(event.sender.getURL());
+  powerIpc.handle(DASHBOARD_VIEWS_THEME, (event, theme: unknown) => {
+    if (!trustedRenderer(event) || (theme !== "light" && theme !== "dark")) return;
+    themes.set(event.sender, theme);
+    for (const card of owners.get(event.sender)?.cards.values() ?? []) {
+      card.skeleton.setTheme(theme);
+      card.floatingSkeleton?.setTheme(theme);
+      card.floatingRefresh?.setTheme(theme);
+      applyCoverTheme(card.view.webContents, theme);
+      if (card.floating && !card.floating.isDestroyed()) applyCoverTheme(card.floating.webContents, theme);
+    }
+  });
   powerIpc.handle(DASHBOARD_SITE_ICONS, async (event) => {
     if (
       event.senderFrame !== event.sender.mainFrame ||
@@ -706,6 +737,7 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
             webSecurity: true,
             partition: "persist:freelens-power-websites",
             preload: join(import.meta.dirname, "dashboard-preload.cjs"),
+            additionalArguments: themeArguments(event.sender),
           },
         });
         view.setBackgroundColor("#00000000");
@@ -722,7 +754,7 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
           if (!webUrl(event.url)) event.preventDefault();
         });
         container.addChildView(view);
-        const skeleton = createDashboardSkeleton();
+        const skeleton = createDashboardSkeleton(themes.get(event.sender));
         container.addChildView(skeleton.view);
         window.contentView.addChildView(container);
         card = { container, skeleton, view, url: "", failed: false, loading: false, visible: false, generation: 0 };
@@ -766,6 +798,8 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
           void reload(created, created.url, false, navigation);
           if (inPlace) created.nativeNavigation?.finish();
         });
+        const sender = event.sender;
+        view.webContents.on("dom-ready", () => applyCoverTheme(view.webContents, themes.get(sender)));
         view.webContents.on("did-finish-load", () => {
           void applyWebsiteStyles(created);
           void applySelector(created);
@@ -965,6 +999,7 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
           webSecurity: true,
           partition: "persist:freelens-power-websites",
           preload: join(import.meta.dirname, "dashboard-preload.cjs"),
+          additionalArguments: themeArguments(event.sender),
         },
       });
       floating.setMenu(null);
@@ -992,7 +1027,10 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
       });
       contents.on("page-title-updated", (event) => event.preventDefault());
       contents.on("will-prevent-unload", (event) => event.preventDefault());
-      const loadingSkeleton = createDashboardSkeleton();
+      const sender = event.sender;
+      contents.on("dom-ready", () => applyCoverTheme(contents, themes.get(sender)));
+      const loadingSkeleton = createDashboardSkeleton(themes.get(sender));
+      card.floatingSkeleton = loadingSkeleton;
       const skeleton = loadingSkeleton.view;
       const layoutSkeleton = () => {
         const { width, height } = floating.getContentBounds();
@@ -1109,18 +1147,24 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
         ++generation;
         stopPreparation();
       });
-      card.floatingRefresh = createDashboardFloatingRefresh(floating, configured.refreshEvery10Seconds === true, () => {
-        const latest = configuredCards().find((item) => item.id === id && item.url === card.url);
-        if (card.floating !== floating || floating.isDestroyed() || !latest) return;
-        DashboardPreferencesStore.getInstanceOrCreate<DashboardPreferencesStore>().upsertCard({
-          ...latest,
-          refreshEvery10Seconds: !latest.refreshEvery10Seconds,
-        });
-      });
+      card.floatingRefresh = createDashboardFloatingRefresh(
+        floating,
+        configured.refreshEvery10Seconds === true,
+        () => {
+          const latest = configuredCards().find((item) => item.id === id && item.url === card.url);
+          if (card.floating !== floating || floating.isDestroyed() || !latest) return;
+          DashboardPreferencesStore.getInstanceOrCreate<DashboardPreferencesStore>().upsertCard({
+            ...latest,
+            refreshEvery10Seconds: !latest.refreshEvery10Seconds,
+          });
+        },
+        themes.get(sender),
+      );
       floating.on("closed", () => {
         if (card.floating !== floating) return;
         card.floatingRefresh?.dispose();
         card.floatingRefresh = undefined;
+        card.floatingSkeleton = undefined;
         card.floatingPreparation?.stop();
         card.floatingPreparation = undefined;
         floatingStyles.websiteStylesGeneration = (floatingStyles.websiteStylesGeneration ?? 0) + 1;
@@ -1186,6 +1230,7 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
     stopSettingsReaction();
     powerIpc.removeHandler(DASHBOARD_VIEWS_PIN);
     powerIpc.removeHandler(DASHBOARD_VIEWS_OPEN);
+    powerIpc.removeHandler(DASHBOARD_VIEWS_THEME);
     powerIpc.removeHandler(DASHBOARD_SITE_ICONS);
     powerIpc.removeHandler(syncChannel);
     powerIpc.removeHandler(clearChannel);
