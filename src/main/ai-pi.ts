@@ -139,6 +139,7 @@ export function piAiEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS
     "SSL_CERT_DIR",
   ])
     if (typeof source[key] === "string") environment[key] = source[key];
+  environment.NODE_USE_SYSTEM_CA = "1";
   environment.PI_TELEMETRY = "0";
   environment.PI_SKIP_VERSION_CHECK = "1";
   return environment;
@@ -400,6 +401,7 @@ export function piAiOutputText(output: string): string {
   let text: string | undefined;
   let settled = false;
   let providerFailed = false;
+  let certificateFailed = false;
   const relay = new PiResponseRelay();
   for (const line of output.split("\n").filter((line) => line.trim())) {
     const event = JSON.parse(line);
@@ -413,15 +415,23 @@ export function piAiOutputText(output: string): string {
       settled = false;
       text = undefined;
       providerFailed = false;
+      certificateFailed = false;
     }
     if (event.type === "message_start" && event.message?.role === "assistant") {
       text = undefined;
       settled = false;
       providerFailed = false;
+      certificateFailed = false;
     }
     if (event.type === "message_end" && event.message?.role === "assistant") {
       const message = event.message;
       providerFailed = message.stopReason === "error";
+      certificateFailed =
+        providerFailed &&
+        typeof message.errorMessage === "string" &&
+        /SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|CERT_HAS_EXPIRED/.test(
+          message.errorMessage,
+        );
       text =
         message.stopReason === "stop" &&
         Array.isArray(message.content) &&
@@ -440,6 +450,7 @@ export function piAiOutputText(output: string): string {
       settled = true;
     }
   }
+  if (settled && certificateFailed) throw new Error("Pi could not verify the provider TLS certificate");
   if (settled && providerFailed) throw new Error("CLI request failed. Check CLI authentication and model access");
   if (!settled) throw new Error("AI returned an incomplete response");
   if (relay.hasCalls) {

@@ -472,6 +472,19 @@ describe("Pi read-only CLI", () => {
     ).toThrow(stopReason === "error" ? "CLI request failed" : "AI returned an incomplete response");
   });
 
+  it("reports a provider certificate failure without returning raw provider details", () => {
+    const output = [
+      {
+        type: "message_end",
+        message: { role: "assistant", stopReason: "error", errorMessage: "SELF_SIGNED_CERT_IN_CHAIN: internal detail" },
+      },
+      { type: "agent_settled", aborted: false },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join("\n");
+    expect(() => parsePiAiOutput(output)).toThrow(/^Pi could not verify the provider TLS certificate$/);
+  });
+
   it("preserves documented Pi provider credentials while excluding process hooks", () => {
     const source = {
       ZAI_API_KEY: "example",
@@ -484,6 +497,7 @@ describe("Pi read-only CLI", () => {
     const environment = piAiEnvironment(source);
     for (const key of ["ZAI_API_KEY", "ZAI_CODING_CN_API_KEY", "HF_TOKEN", "MOONSHOT_API_KEY"])
       expect(environment[key]).toBe(source[key as keyof typeof source]);
+    expect(environment.NODE_USE_SYSTEM_CA).toBe("1");
     expect(environment).not.toHaveProperty("NODE_OPTIONS");
     expect(environment).not.toHaveProperty("NODE_PATH");
   });

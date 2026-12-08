@@ -894,6 +894,8 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
         READ_LIMIT: "The assistant reached the read limit. Try a more specific question.",
         TIMEOUT: "The request timed out. Please try again.",
         INVALID_REPLY: "The assistant returned an incomplete reply. Please try again.",
+        CLI_TLS_CERTIFICATE:
+          "Pi could not verify the provider TLS certificate. Check trusted certificates and proxy settings.",
         CLI_FAILURE: "The selected CLI request failed. Check your model access or try again.",
         CANCELLED: "The request was canceled.",
         API_AUTHENTICATION: "Configure a valid API key in AI preferences and check your model access.",
