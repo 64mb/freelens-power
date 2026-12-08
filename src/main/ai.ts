@@ -77,6 +77,7 @@ export function aiFailureCode(error: unknown): AiFailureCode {
     "Codex request failed": "CLI_FAILURE",
     "CLI could not start. Install the selected CLI and sign in using its CLI": "CLI_FAILURE",
     "CLI request failed. Check CLI authentication and model access": "CLI_FAILURE",
+    "Pi could not verify the provider TLS certificate": "CLI_TLS_CERTIFICATE",
     "CLI input failed": "CLI_FAILURE",
     "Conversation is too large. Start a new conversation": "INPUT_LIMIT",
     "Invalid AI request": "INPUT_LIMIT",

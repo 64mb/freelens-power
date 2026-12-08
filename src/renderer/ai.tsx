@@ -287,7 +287,7 @@ body:has(.AddRemoveButtons .remove-button:not([data-freelens-power-read-only])) 
 .power-ai-markdown th { font-weight: 600; background: color-mix(in srgb, var(--textColorAccent) 5%, transparent); }
 .power-ai-markdown a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .power-ai-markdown hr { margin: 20px 0; border: 0; border-top: 1px solid var(--borderFaintColor); }
-.power-ai-markdown code { font-family: var(--font-monospace, monospace); font-size: max(10px, calc(var(--power-ai-font-size, 14px) - 1px)); background: color-mix(in srgb, var(--textColorAccent) 8%, transparent); padding: 1px 4px; border-radius: 4px; }
+.power-ai-markdown code { color: inherit; font-family: var(--font-monospace, monospace); font-size: max(10px, calc(var(--power-ai-font-size, 14px) - 1px)); background: color-mix(in srgb, var(--textColorAccent) 8%, transparent); padding: 1px 4px; border-radius: 4px; }
 .power-ai-code { --sql-string:#e6a28c; --sql-number:#98c78e; --sql-function:#81b9e6; --sql-identifier:var(--textColorPrimary); margin: 12px 0; border: 1px solid var(--borderFaintColor); border-radius: 8px; overflow: hidden; background: var(--mainBackground); }
 .power-ai-code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--borderFaintColor); color: var(--textColorSecondary); font-size: 11px; }
 .power-ai-code-toolbar > div { display: flex; gap: 4px; }
@@ -894,6 +894,8 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
         READ_LIMIT: "The assistant reached the read limit. Try a more specific question.",
         TIMEOUT: "The request timed out. Please try again.",
         INVALID_REPLY: "The assistant returned an incomplete reply. Please try again.",
+        CLI_TLS_CERTIFICATE:
+          "Pi could not verify the provider TLS certificate. Check trusted certificates and proxy settings.",
         CLI_FAILURE: "The selected CLI request failed. Check your model access or try again.",
         CANCELLED: "The request was canceled.",
         API_AUTHENTICATION: "Configure a valid API key in AI preferences and check your model access.",
