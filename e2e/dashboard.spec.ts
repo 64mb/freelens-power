@@ -189,17 +189,14 @@ async function checkDashboardScrollbars(info: TestInfo) {
           );
           const control = controls[0] as Electron.WebContentsView | undefined;
           if (!control) return null;
-          const pressed = await control.webContents.executeJavaScript(
-            'document.querySelector("button")?.getAttribute("aria-pressed")',
+          const state = await control.webContents.executeJavaScript(
+            '(() => { const button = document.querySelector("button"); return button ? { pressed: button.getAttribute("aria-pressed"), background: getComputedStyle(button).backgroundColor } : null; })()',
           );
+          if (!state) return null;
           if (args.click)
             await control.webContents.executeJavaScript('document.querySelector("button")?.click()', true);
-          const background = await control.webContents.executeJavaScript(
-            'getComputedStyle(document.querySelector("button")).backgroundColor',
-          );
           return {
-            pressed,
-            background,
+            ...state,
             bounds: control.getBounds(),
             window: floating.getContentBounds(),
             count: controls.length,
