@@ -6,9 +6,9 @@ import {
   AI_MODELS_CHANNEL,
   type AiModel,
   CLAUDE_REASONING_EFFORTS,
-  CODEX_62_MODELS,
   CODEX_API_MODELS,
   CODEX_API_REASONING_EFFORTS,
+  CODEX_FALLBACK_MODELS,
   CODEX_REASONING_EFFORTS,
 } from "../common/ai-models";
 import { readPiAiModels } from "./ai-pi-models";
@@ -50,6 +50,9 @@ export function parseAiModels(value: unknown): AiModel[] {
       id: item.slug,
       label,
       reasoningEfforts: levels,
+      ...(Array.isArray(item.additional_speed_tiers)
+        ? { speedTiers: ["fast", "ultrafast"].filter((tier) => item.additional_speed_tiers.includes(tier)) }
+        : {}),
       defaultReasoningEffort: levels.includes(item.default_reasoning_level) ? item.default_reasoning_level : "",
     });
     seen.add(item.slug);
@@ -117,7 +120,10 @@ export function startAiModels(): () => void {
       }
       if (provider !== "codex") return [];
       const models = await readAiModels();
-      return [...models, ...CODEX_62_MODELS.filter((fallback) => !models.some((model) => model.id === fallback.id))];
+      return [
+        ...models,
+        ...CODEX_FALLBACK_MODELS.filter((fallback) => !models.some((model) => model.id === fallback.id)),
+      ];
     } catch {
       return [];
     }

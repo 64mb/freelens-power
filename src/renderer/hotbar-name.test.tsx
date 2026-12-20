@@ -285,3 +285,30 @@ it("opens the last item with zero and badges it beyond nine while preserving mod
   expect(key(document, { ctrlKey: true }).defaultPrevented).toBe(false);
   stop();
 });
+
+it("skips unrelated chat mutations and remeasures markers on resize and menu replacement", async () => {
+  const menu =
+    '<div class="HotbarMenu"><div class="HotbarIcon"><button id="hotbarIcon-1"></button><span class="Icon badge"></span></div></div>';
+  document.body.innerHTML = menu + "<main></main>";
+  const marker = document.querySelector(".badge")!;
+  const measure = vi.spyOn(marker, "getBoundingClientRect");
+  const stop = startHotbarName();
+  try {
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(measure).toHaveBeenCalled();
+    measure.mockClear();
+    const chat = document.querySelector("main")!;
+    chat.className = "streaming";
+    chat.innerHTML = "<p>Message</p>";
+    await Promise.resolve();
+    expect(measure).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("resize"));
+    expect(measure).toHaveBeenCalled();
+    document.querySelector(".HotbarMenu")!.outerHTML = menu;
+    await Promise.resolve();
+    expect(document.querySelector("[data-power-hotbar-number]")?.textContent).toBe("1");
+  } finally {
+    stop();
+  }
+});

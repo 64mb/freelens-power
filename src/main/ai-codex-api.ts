@@ -394,11 +394,11 @@ async function connectSocket(key: string, signal: AbortSignal): Promise<WebSocke
       rejectUnauthorized: true,
       maxPayload: maximumResponseBytes,
       perMessageDeflate: false,
-      handshakeTimeout: 10000,
       followRedirects: false,
     });
     socket.on("error", () => {});
     const cleanup = () => {
+      clearTimeout(handshakeDeadline);
       signal.removeEventListener("abort", abort);
       socket.removeListener("open", opened);
       socket.removeListener("error", failed);
@@ -419,6 +419,8 @@ async function connectSocket(key: string, signal: AbortSignal): Promise<WebSocke
       cleanup();
       resolve(socket);
     };
+    // bound the entire handshake including DNS and TCP before falling back to HTTP
+    const handshakeDeadline = setTimeout(failed, 3000);
     socket.once("open", opened);
     socket.once("error", failed);
     socket.once("close", failed);
