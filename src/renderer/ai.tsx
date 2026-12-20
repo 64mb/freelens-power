@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { autorun } from "mobx";
 import { observer } from "mobx-react";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import {
   AI_CHAT_CHANNEL,
   AI_PROGRESS_CHANNEL,
@@ -309,6 +309,77 @@ body:has(.AddRemoveButtons .remove-button:not([data-freelens-power-read-only])) 
 @media (prefers-reduced-motion: reduce) { .power-ai-panel { animation: none; } }
 `;
 
+const AiHistory = observer(
+  ({ messages, clusterId, onOpened }: { messages: AiMessage[]; clusterId?: string; onOpened: () => void }) => (
+    <>
+      {messages.map((message, index) => (
+        <div className={`power-ai-message power-ai-message-${message.role}`} key={index}>
+          <strong>
+            {message.role === "user" ? (
+              <NativeTooltip title="You">
+                <span>
+                  <AiIcon material="person_outline" size={16} />
+                </span>
+              </NativeTooltip>
+            ) : (
+              <AiProviderIcon provider={message.provider ?? "codex"} />
+            )}
+            {message.role === "user"
+              ? "You"
+              : message.provider === "codex-api"
+                ? "OpenAI API"
+                : message.provider === "pi"
+                  ? "Pi"
+                  : message.provider === "claude"
+                    ? "Claude"
+                    : "Codex"}
+            {message.role === "assistant" && <AiCopyAnswer text={message.text} />}
+          </strong>
+          <AiMessageContent text={message.text} />
+          {message.role === "user" && <AiAttachmentReceipts attachments={message.attachments} />}
+          {message.role === "assistant" && clusterId && (
+            <AiResourceReferences
+              clusterId={clusterId}
+              references={message.references}
+              text={message.text}
+              onOpened={onOpened}
+            />
+          )}
+        </div>
+      ))}
+    </>
+  ),
+);
+
+function AiProgressStatus({
+  currentProgress,
+  stopping,
+}: {
+  currentProgress?: AiProgressEvent & { receivedAt: number };
+  stopping: boolean;
+}) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const elapsedSeconds = currentProgress
+    ? Math.floor((currentProgress.elapsedMs + Math.max(0, Date.now() - currentProgress.receivedAt)) / 1000)
+    : 0;
+  return (
+    <p className="power-ai-thinking" role="status">
+      {stopping
+        ? "Stopping response"
+        : `${currentProgress?.phase === "reading" ? "Reading resources" : currentProgress?.phase === "answer" ? "Preparing answer" : "Thinking"} · ${elapsedSeconds}s`}
+      <span className="power-ai-dots" aria-hidden="true">
+        <span>.</span>
+        <span>.</span>
+        <span>.</span>
+      </span>
+    </p>
+  );
+}
+
 const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boolean }) => {
   const preferences = AiPreferencesStore.getInstanceOrCreate<AiPreferencesStore>();
   const [open, setOpen] = useState(false);
@@ -380,12 +451,7 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
   const [stopped, setStopped] = useState<string[]>([]);
   const activeRequests = useRef(new Map<string, string>());
   const [progress, setProgress] = useState<Record<string, AiProgressEvent & { receivedAt: number }>>({});
-  const [progressNow, setProgressNow] = useState(Date.now);
-  useEffect(() => {
-    if (!pending.length) return;
-    const timer = window.setInterval(() => setProgressNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [pending.length]);
+  const closeHistory = useCallback(() => setOpen(false), []);
   const clearProgress = (requestId: string) => {
     setProgress((previous) => {
       const next = { ...previous };
@@ -479,7 +545,6 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
       )
         return;
       setProgress((previous) => ({ ...previous, [entry.requestId]: { ...entry, receivedAt: Date.now() } }));
-      setProgressNow(Date.now());
     };
     ipcRenderer.on(AI_PROGRESS_CHANNEL, onProgress);
     ipcRenderer.on(AI_READ_ACTIVITY_CHANNEL, onActivity);
@@ -692,9 +757,6 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
   const readActivity = activity.key === key ? activity.reads : [];
   const activeRequestId = [...activeRequests.current].find(([, requestKey]) => requestKey === key)?.[0];
   const currentProgress = activeRequestId ? progress[activeRequestId] : undefined;
-  const elapsedSeconds = currentProgress
-    ? Math.floor((currentProgress.elapsedMs + Math.max(0, progressNow - currentProgress.receivedAt)) / 1000)
-    : 0;
   useEffect(() => {
     const element = messagesElement.current;
     if (element && following.current) element.scrollTop = element.scrollHeight;
@@ -822,7 +884,6 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
       ...previous,
       [requestId]: { requestId, phase: "model", elapsedMs: 0, round: 0, receivedAt: startedAt },
     }));
-    setProgressNow(startedAt);
     requestDrafts.current.set(requestId, { previous: messages, draft: starter ?? draft });
     try {
       const response = await ipcRenderer.invoke(AI_CHAT_CHANNEL, {
@@ -1107,41 +1168,7 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
                 )}
               </div>
             )}
-            {messages.map((message, index) => (
-              <div className={`power-ai-message power-ai-message-${message.role}`} key={index}>
-                <strong>
-                  {message.role === "user" ? (
-                    <NativeTooltip title="You">
-                      <span>
-                        <AiIcon material="person_outline" size={16} />
-                      </span>
-                    </NativeTooltip>
-                  ) : (
-                    <AiProviderIcon provider={message.provider ?? "codex"} />
-                  )}
-                  {message.role === "user"
-                    ? "You"
-                    : message.provider === "codex-api"
-                      ? "OpenAI API"
-                      : message.provider === "pi"
-                        ? "Pi"
-                        : message.provider === "claude"
-                          ? "Claude"
-                          : "Codex"}
-                  {message.role === "assistant" && <AiCopyAnswer text={message.text} />}
-                </strong>
-                <AiMessageContent text={message.text} />
-                {message.role === "user" && <AiAttachmentReceipts attachments={message.attachments} />}
-                {message.role === "assistant" && context.clusterId && (
-                  <AiResourceReferences
-                    clusterId={context.clusterId}
-                    references={message.references}
-                    text={message.text}
-                    onOpened={() => setOpen(false)}
-                  />
-                )}
-              </div>
-            ))}
+            <AiHistory messages={messages} clusterId={context.clusterId} onOpened={closeHistory} />
             {readActivity.length > 0 && (
               <div
                 className="power-ai-read-activity"
@@ -1175,18 +1202,7 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
                 <AiMessageContent text={currentProgress.text} />
               </div>
             )}
-            {busy && (
-              <p className="power-ai-thinking" role="status">
-                {stopped.includes(key)
-                  ? "Stopping response"
-                  : `${currentProgress?.phase === "reading" ? "Reading resources" : currentProgress?.phase === "answer" ? "Preparing answer" : "Thinking"} · ${elapsedSeconds}s`}
-                <span className="power-ai-dots" aria-hidden="true">
-                  <span>.</span>
-                  <span>.</span>
-                  <span>.</span>
-                </span>
-              </p>
-            )}
+            {busy && <AiProgressStatus currentProgress={currentProgress} stopping={stopped.includes(key)} />}
             {!busy && stopped.includes(key) && (
               <p className="power-ai-cancellation" role="status">
                 Response stopped{" "}

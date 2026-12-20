@@ -17,6 +17,13 @@ const model = {
 };
 
 describe("local AI model catalog", () => {
+  it("distinguishes unlisted speed tiers from missing catalog metadata", () => {
+    const parse = (tiers: string[]) => parseAiModels({ models: [{ ...model, additional_speed_tiers: tiers }] })[0];
+    expect(parse(["fast", "unknown"]).speedTiers).toEqual(["fast"]);
+    expect(parse(["fast", "ultrafast"]).speedTiers).toEqual(["fast", "ultrafast"]);
+    expect(parse([]).speedTiers).toEqual([]);
+    expect(parseAiModels({ models: [model] })[0].speedTiers).toBeUndefined();
+  });
   it("returns only bounded model metadata and supported effort values", () => {
     expect(
       parseAiModels({
@@ -107,6 +114,12 @@ it("uses the CLI model catalog for API while retaining metadata for the explicit
         reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
         defaultReasoningEffort: "low",
       })),
+      {
+        id: "gpt-6.3-astra",
+        label: "GPT-6.3 Astra",
+        reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+        defaultReasoningEffort: "medium",
+      },
     ]);
   } finally {
     stop();

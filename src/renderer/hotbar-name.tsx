@@ -61,7 +61,7 @@ export function startHotbarName(): () => void {
       const label = index === 9 ? "0" : String(index + 1);
       if (badge.textContent !== label) badge.textContent = label;
       const wrapper = icon.parentElement?.matches('[class*="HotbarIcon"]') ? icon.parentElement : icon;
-      wrapper.setAttribute("data-power-hotbar-numbered", "");
+      if (!wrapper.hasAttribute("data-power-hotbar-numbered")) wrapper.setAttribute("data-power-hotbar-numbered", "");
       if (badge.parentElement !== wrapper) wrapper.append(badge);
       const marker = wrapper.querySelector<HTMLElement>(':scope > .Icon[class*="badge"]');
       const markerBounds = marker?.getBoundingClientRect();
@@ -115,7 +115,28 @@ export function startHotbarName(): () => void {
       refreshing = false;
     }
   };
+  const affectsHotbar = (record: MutationRecord) => {
+    const target = record.target;
+    if (!(target instanceof Element)) return false;
+    if (target.closest(".HotbarMenu")) return true;
+    if (record.type === "attributes") {
+      return (
+        (record.attributeName === "class" && record.oldValue?.split(/\s+/).includes("HotbarMenu")) ||
+        target.matches('[data-testid^="catalog-list-for-"], .SearchInput, .header')
+      );
+    }
+    for (const node of record.addedNodes) {
+      if (node instanceof Element && (node.matches(".HotbarMenu, input") || node.querySelector(".HotbarMenu, input")))
+        return true;
+    }
+    for (const node of record.removedNodes) {
+      if (node instanceof Element && (node.matches(".HotbarMenu") || node.querySelector(".HotbarMenu"))) return true;
+    }
+    return false;
+  };
+  window.addEventListener("resize", update);
   const observer = new MutationObserver((records) => {
+    if (!records.some(affectsHotbar)) return;
     update();
     if (
       records.some(
@@ -131,6 +152,7 @@ export function startHotbarName(): () => void {
     childList: true,
     subtree: true,
     attributes: true,
+    attributeOldValue: true,
     attributeFilter: ["data-testid", "id", "class"],
   });
   void refreshCount();
@@ -211,6 +233,7 @@ export function startHotbarName(): () => void {
     }
     numbers.clear();
     observer.disconnect();
+    window.removeEventListener("resize", update);
     for (const selector of owned.keys()) remove(selector);
     style.remove();
   };

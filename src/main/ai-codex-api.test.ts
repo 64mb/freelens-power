@@ -359,6 +359,23 @@ it("keeps one authenticated WebSocket for native read rounds with incremental ca
   expect(socket.terminate).toHaveBeenCalledOnce();
 });
 
+it("switches to HTTP after three seconds when the socket handshake stalls", async () => {
+  vi.useFakeTimers();
+  const socket = mockSocket();
+  mocks.socket.mockReturnValueOnce(socket);
+  const api = session("", { webSocket: true });
+  const result = api.next(false);
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(mocks.fetch).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(JSON.parse(await result).text).toBe("Ready");
+  socket.emit("open");
+  expect(socket.terminate).toHaveBeenCalledOnce();
+  expect(socket.send).not.toHaveBeenCalled();
+  expect(mocks.fetch).toHaveBeenCalledOnce();
+  api.close();
+});
+
 it("falls back to HTTP only for a failed handshake before sending any generation", async () => {
   const socket = mockSocket();
   mocks.socket.mockImplementation(() => {

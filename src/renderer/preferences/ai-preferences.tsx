@@ -223,11 +223,15 @@ export const AiPreferences = observer(() => {
       : isClaude
         ? "Claude model aliases."
         : "Local Codex model catalog.";
-  const speedHint = isApi
-    ? "Fast and Ultrafast use higher-priced API service tiers; model and account access required."
-    : isClaude
-      ? "Fast mode for Opus; account access required."
-      : "Fast and Ultrafast depend on model and account access.";
+  const speedTiers = models.find((model) => model.id === currentModel)?.speedTiers;
+  const speedHint =
+    preferences.provider === "codex" && speedTiers && currentSpeed !== "default" && !speedTiers.includes(currentSpeed)
+      ? `Local Codex does not list ${currentSpeed === "ultrafast" ? "Ultrafast" : "Fast"} for this model and may use default speed.`
+      : isApi
+        ? "Fast and Ultrafast use higher-priced API service tiers; model and account access required."
+        : isClaude
+          ? "Fast mode for Opus; account access required."
+          : "Fast and Ultrafast depend on model and account access.";
   const controlStyle = { width: 220, maxWidth: "100%", flexShrink: 0 };
   const rowStyle = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 20 };
   return (
