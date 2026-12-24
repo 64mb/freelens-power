@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   AI_API_KEY_SET_CHANNEL,
@@ -520,7 +523,7 @@ it("aborts the AI request visibly when its originating event queue cannot accept
 it("rejects malformed calls without leaving an occupied slot and drops reads across changed contexts", async () => {
   vi.clearAllMocks();
   mocks.preferences.enabled = true;
-  const cluster = { id: "example-cluster", contextName: "before", kubeConfigPath: "example-config" };
+  const cluster = { id: "example-cluster", contextName: "before", kubeConfigPath: import.meta.filename };
   mocks.getClusterById.mockReturnValue(cluster);
   mocks.get.mockImplementationOnce(async () => {
     cluster.contextName = "after";
@@ -554,6 +557,47 @@ it("rejects malformed calls without leaving an occupied slot and drops reads acr
   } finally {
     mocks.getClusterById.mockReturnValue({ id: cluster.id });
     stop();
+  }
+});
+
+it.each(["replace", "edit", "remove"])("rejects log reads after a kubeconfig %s at the same path", async (change) => {
+  vi.clearAllMocks();
+  mocks.preferences.enabled = true;
+  const directory = mkdtempSync(join(tmpdir(), "ai-config-"));
+  const kubeConfigPath = join(directory, "config");
+  const cluster = { id: "example-cluster", contextName: "example", kubeConfigPath };
+  mocks.getClusterById.mockReturnValue(cluster);
+  mocks.runAiChat.mockImplementationOnce(async (_request, resolve) => {
+    const connection = resolve(cluster.id);
+    await connection.read({ kind: "Pod", resource: "pods", apiVersion: "v1" });
+    if (change === "replace") {
+      const replacement = join(directory, "replacement");
+      writeFileSync(replacement, "cluster-b");
+      renameSync(replacement, kubeConfigPath);
+    } else if (change === "edit") writeFileSync(kubeConfigPath, "another-cluster");
+    else rmSync(kubeConfigPath);
+    await expect(
+      connection.readLogs({ path: "/api/v1/namespaces/default/pods/example/log", query: { previous: true } }),
+    ).rejects.toThrow("CONTEXT_CHANGED");
+    return { text: "Changed" };
+  });
+  const stop = startAiIpc();
+  try {
+    writeFileSync(kubeConfigPath, "cluster-a");
+    const chat = mocks.handle.mock.calls.find(([channel]) => channel === AI_CHAT_CHANNEL)![1];
+    await chat(
+      {
+        sender: Object.assign(new EventEmitter(), { id: 178 }),
+        senderFrame: { url: "https://example-cluster.renderer.freelens.app/" },
+      },
+      { messages: [], context: { clusterId: cluster.id } },
+    );
+    expect(mocks.get).toHaveBeenCalledOnce();
+    expect(mocks.getResponse).not.toHaveBeenCalled();
+  } finally {
+    mocks.getClusterById.mockReturnValue({ id: cluster.id });
+    stop();
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

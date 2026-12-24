@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { Common, Main } from "@freelensapp/extensions";
 import { BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { reaction } from "mobx";
@@ -28,6 +29,17 @@ import {
   renewPowerLogStream,
   requestPowerLogPermit,
 } from "./power-logs-budget";
+
+// an editor can replace the file without changing the catalog ID, path or context name
+function kubeConfigRevision(path: string): string | undefined {
+  if (!path) return undefined;
+  try {
+    const { dev, ino, size, mtimeNs, ctimeNs } = statSync(path, { bigint: true });
+    return [dev, ino, size, mtimeNs, ctimeNs].join(":");
+  } catch {
+    return undefined;
+  }
+}
 
 function trusted(event: IpcMainInvokeEvent): boolean {
   const window = BrowserWindow.fromWebContents(event.sender);
@@ -116,6 +128,7 @@ export function startAiIpc(): () => void {
           const cluster = Main.Catalog.getClusterById(id);
           if (!cluster) throw new Error("Select a registered cluster first");
           const { contextName, kubeConfigPath } = cluster;
+          const revision = kubeConfigRevision(kubeConfigPath);
           let stale = false;
           const assertCurrent = () => {
             const current = Main.Catalog.getClusterById(id);
@@ -124,7 +137,8 @@ export function startAiIpc(): () => void {
               frame.detached ||
               !current ||
               current.contextName !== contextName ||
-              current.kubeConfigPath !== kubeConfigPath
+              current.kubeConfigPath !== kubeConfigPath ||
+              (kubeConfigPath && (!revision || kubeConfigRevision(kubeConfigPath) !== revision))
             ) {
               stale = true;
               throw new AiReadError("CONTEXT_CHANGED");
