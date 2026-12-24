@@ -302,7 +302,7 @@ it("opens the typed confirmation only after the first native dialog closes", asy
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(mocks.invoke).not.toHaveBeenCalled();
   const input = await screen.findByRole("textbox", { name: "Release name" });
-  expect(document.activeElement).toBe(input);
+  await waitFor(() => expect(document.activeElement).toBe(input));
   const nativePanel = document.querySelector<HTMLElement>(
     ".Dialog.power-helm-release-delete-dialog > .dialog-content",
   )!;
@@ -412,6 +412,7 @@ it("traps typed-dialog focus and cancels with Escape without closing its parent"
   const dialog = open();
   act(() => dialog.ok());
   const input = await screen.findByRole("textbox", { name: "Release name" });
+  await waitFor(() => expect(document.activeElement).toBe(input));
   fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   fireEvent.keyDown(document.activeElement!, { key: "Tab" });
