@@ -1,3 +1,5 @@
+import { AiReadError, nativeReadError } from "./ai-read-errors";
+
 import type { AiDiscoveredResource } from "./ai-resources";
 
 type JsonObject = Record<string, unknown>;
@@ -34,40 +36,68 @@ export async function discoverAiResources(
   signal?: AbortSignal,
 ): Promise<AiDiscoveredResource[]> {
   signal?.throwIfAborted();
-  const [core, apiGroups] = await Promise.all([get("/api"), get("/apis")]);
-  const paths = new Map<string, string>();
-  const coreVersions = object(core).versions;
-  if (Array.isArray(coreVersions))
-    for (const item of coreVersions) {
-      if (typeof item === "string" && version.test(item)) paths.set(`/api/${item}`, item);
+  const failures: AiReadError[] = [];
+  const failure = () =>
+    failures.length && failures.every((item) => item.code === failures[0].code)
+      ? failures[0]
+      : new AiReadError("READ_UNAVAILABLE");
+  const read = async (path: string) => {
+    signal?.throwIfAborted();
+    try {
+      return object(await get(path));
+    } catch (error) {
+      signal?.throwIfAborted();
+      failures.push(nativeReadError(error));
+      return {};
     }
-  const groups = object(apiGroups).groups;
+  };
+  const [core, apiGroups] = await Promise.all([read("/api"), read("/apis")]);
+  signal?.throwIfAborted();
+  const coreVersions = core.versions;
+  const groups = apiGroups.groups;
+  if (!Array.isArray(coreVersions) && !Array.isArray(groups)) throw failure();
+  const paths = new Map<string, string>();
+  const alternatives = new Map<string, string>();
+  if (Array.isArray(coreVersions))
+    for (const item of coreVersions.slice(0, 40)) {
+      if (typeof item === "string" && version.test(item)) (paths.size ? alternatives : paths).set(`/api/${item}`, item);
+    }
   if (Array.isArray(groups))
     for (const value of groups.slice(0, 100)) {
       const item = object(value);
       if (typeof item.name !== "string" || !group.test(item.name)) continue;
       const versions = Array.isArray(item.versions) ? item.versions : [];
-      for (const entry of versions.slice(0, 5)) {
+      const names = new Set<string>();
+      for (const entry of [item.preferredVersion, ...versions.slice(0, 5)]) {
         const name = object(entry).version;
-        if (typeof name === "string" && version.test(name))
-          paths.set(`/apis/${item.name}/${name}`, `${item.name}/${name}`);
+        if (typeof name === "string" && version.test(name)) names.add(name);
+        if (names.size === 5) break;
+      }
+      let first = true;
+      for (const name of names) {
+        (first ? paths : alternatives).set(`/apis/${item.name}/${name}`, `${item.name}/${name}`);
+        first = false;
       }
     }
+  // reserve the first pass for one version per group before spending the remaining request budget
+  for (const [path, apiVersion] of alternatives) paths.set(path, apiVersion);
   const result: AiDiscoveredResource[] = [];
   const bounded = [...paths.entries()].slice(0, 40);
+  if (bounded.length === 0 && failures.length) throw failure();
+  failures.length = 0;
+  let hasResourceList = false;
   for (let index = 0; index < bounded.length; index += 4) {
     signal?.throwIfAborted();
     const batch = await Promise.all(
       bounded.slice(index, index + 4).map(async ([path, apiVersion]) => {
-        try {
-          return sanitizeAiDiscovery(await get(path), apiVersion);
-        } catch {
-          return [];
-        }
+        const response = await read(path);
+        if (Array.isArray(response.resources)) hasResourceList = true;
+        return sanitizeAiDiscovery(response, apiVersion);
       }),
     );
     result.push(...batch.flat());
   }
   signal?.throwIfAborted();
+  if (bounded.length && !hasResourceList) throw failure();
   return result.slice(0, 1000);
 }

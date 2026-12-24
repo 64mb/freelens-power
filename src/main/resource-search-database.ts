@@ -259,14 +259,18 @@ export class ResourceSearchDatabase {
       return `CASE WHEN instr(d.text,?)>0 THEN 0 WHEN search_parts(d.name,?)=1 THEN 1 ELSE COALESCE(${fallback},100) END`;
     });
     const name = query.toLocaleLowerCase().trim();
+    const source = `FROM documents d
+      WHERE d.cluster=? AND d.context=? ${[...filtersSql, ...conditions].length ? `AND ${[...filtersSql, ...conditions].join(" AND ")}` : ""}`;
     const rows = this.db
-      .prepare(`SELECT d.json,count(*) OVER() AS total FROM documents d
-      WHERE d.cluster=? AND d.context=? ${[...filtersSql, ...conditions].length ? `AND ${[...filtersSql, ...conditions].join(" AND ")}` : ""}
+      .prepare(`SELECT d.json,count(*) OVER() AS total ${source}
       ORDER BY ${penalties.length ? penalties.map((penalty) => `(${penalty})`).join("+") : "NULL"},
       CASE WHEN LOWER(d.name)=? THEN 0 WHEN LOWER(d.name) LIKE ? ESCAPE '\\' THEN 1
       WHEN LOWER(d.kind)=? THEN 2 WHEN instr(LOWER(d.name),?)>0 THEN 3 ELSE 4 END,search_kind_priority(d.kind),d.kind,json_extract(d.json,'$.group'),d.name,d.path LIMIT ? OFFSET ?`)
       .all(...args, ...rankingArgs, name, `${escapeLike(name)}%`, name, name, limit, offset);
-    const total = Number(rows[0]?.total ?? 0);
+    // an empty page has no window count when the index shrinks between requests
+    const total = Number(
+      rows[0]?.total ?? (offset ? this.db.prepare(`SELECT count(*) AS total ${source}`).get(...args)?.total : 0),
+    );
     return {
       documents: rows.map((row) => JSON.parse(String(row.json)) as SearchDocument),
       total,

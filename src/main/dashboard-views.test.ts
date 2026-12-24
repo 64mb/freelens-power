@@ -1667,6 +1667,23 @@ it("reads only configured widgets from the requesting dashboard's isolated views
   expect(getDashboardAiAccess(owner.sender as any)).toBeUndefined();
 });
 
+it("discards a widget read when its owner leaves the dashboard", async () => {
+  const { getDashboardAiAccess } = await import("./dashboard-ai");
+  const dispose = startDashboardViews();
+  try {
+    const owner = event();
+    await mocks.handlers.get(sync)(owner, payload);
+    const access = getDashboardAiAccess(owner.sender as any)!;
+    mocks.views[0].webContents.executeJavaScriptInIsolatedWorld.mockResolvedValue({ text: "Healthy" });
+    const pending = access.read("widget-1");
+    owner.sender.getURL = () => "https://renderer.freelens.app/catalog";
+    await expect(pending).rejects.toThrow("changed");
+    await expect(access.read("widget-1")).rejects.toThrow("unavailable");
+  } finally {
+    dispose();
+  }
+});
+
 it("loads a never-visible configured widget without changing existing card bounds or visibility", async () => {
   const { getDashboardAiAccess } = await import("./dashboard-ai");
   const dispose = startDashboardViews();

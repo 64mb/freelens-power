@@ -44,11 +44,16 @@ export class PowerLogsDatabase {
     private persistentDirectory?: string,
     private storageLimit = POWER_LOGS_STORAGE_MAX_BYTES,
   ) {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    chmodSync(directory, 0o700);
+    const prepareDirectory = (path: string) => {
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+      const root = lstatSync(path);
+      if (!root.isDirectory() || root.isSymbolicLink() || (process.getuid && root.uid !== process.getuid()))
+        throw new Error("Log storage unavailable");
+      chmodSync(path, 0o700);
+    };
+    prepareDirectory(directory);
     if (persistentDirectory) {
-      mkdirSync(persistentDirectory, { recursive: true, mode: 0o700 });
-      chmodSync(persistentDirectory, 0o700);
+      prepareDirectory(persistentDirectory);
       for (const id of readdirSync(persistentDirectory)) {
         if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.pending$/.test(id)) {
           const pending = join(persistentDirectory, id);

@@ -1,6 +1,16 @@
 import { expect, it } from "vitest";
 import { redactKubernetesJsonText, redactKubernetesPayload } from "./ai-resource-payload";
 
+it("keeps simple scalar values intact and detects encoded maps even with escaped separators", () => {
+  const plain = { phase: "Running", name: "example-0", ready: "true", release: "2026-01-01" };
+  expect(redactKubernetesPayload(plain)).toEqual(plain);
+  const encoded = JSON.stringify("kind: Secret\ndata: {field: hidden-value}").replaceAll(":", "\\u003a");
+  expect(JSON.stringify(redactKubernetesPayload({ encoded }))).not.toContain("hidden-value");
+  expect(
+    redactKubernetesJsonText(JSON.stringify({ "kubectl.kubernetes.io/last-applied-configuration": "invalid" })),
+  ).not.toContain("invalid");
+});
+
 it("masks payload values by Kubernetes resource origin and preserves keys without mutation", () => {
   const secret = { kind: "Secret", data: { ordinary: "private", token: "private" }, metadata: { name: "example" } };
   const value = {

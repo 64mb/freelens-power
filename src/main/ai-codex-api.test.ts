@@ -34,6 +34,11 @@ const read = (method = "pods") => ({
   ref: null,
   apiVersion: null,
   kind: null,
+  container: null,
+  previous: null,
+  labelSelector: null,
+  fieldSelector: null,
+  page: null,
 });
 const call = (id: string, method = "pods") => ({
   type: "function_call",
@@ -437,6 +442,20 @@ it("accepts a healthy synchronous burst of more than nineteen small WebSocket ev
   }
 });
 
+it("accepts a formatted JSON WebSocket frame as one event", async () => {
+  const socket = mockSocket();
+  socket.send.mockImplementation((_body, callback) => {
+    callback();
+    socket.emit("message", Buffer.from(JSON.stringify(completed([message("Ready")]), null, 2)), false);
+  });
+  const api = session("", { webSocket: true });
+  try {
+    expect(JSON.parse(await api.next(false))).toEqual({ tool: null, text: "Ready" });
+  } finally {
+    api.close();
+  }
+});
+
 it("preserves an already queued completed response when its socket closes immediately afterwards", async () => {
   const socket = mockSocket();
   socket.send.mockImplementation((_body, callback) => {
@@ -572,3 +591,14 @@ it("preserves an explicitly selected API reasoning effort", async () => {
 });
 
 vi.mock("@freelensapp/extensions", () => ({ Main: { Util: { fetch: mocks.fetch } } }));
+
+it("accepts a strict previous-container read and rejects unrecognized function arguments", async () => {
+  const args = { ...read("logs"), container: "worker", previous: true, ref: "pod-1" };
+  const request = { ...call("logs"), arguments: JSON.stringify(args) };
+  mocks.fetch.mockResolvedValueOnce(reply([request]));
+  expect(JSON.parse(await session().next(false)).tool).toEqual([args]);
+  for (const extra of [{ previous: "true" }, { url: "https://example.invalid" }, { container: 123 }]) {
+    mocks.fetch.mockResolvedValueOnce(reply([{ ...request, arguments: JSON.stringify({ ...args, ...extra }) }]));
+    await expect(session().next(false)).rejects.toThrow("invalid response");
+  }
+});

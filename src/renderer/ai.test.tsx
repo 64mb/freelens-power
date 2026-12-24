@@ -7,6 +7,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { observable, runInAction } from "mobx";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AI_READ_FAILURES } from "../common/ai";
 import {
   aiLauncherBottom,
   aiLauncherLeft,
@@ -116,7 +117,60 @@ describe("AI chat", () => {
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Summarize this dashboard" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText("Widget summary");
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "freelens-power:ai-chat",
+      expect.objectContaining({ workspace: "dashboard" }),
+    );
     expect(document.querySelector('[data-method="dashboard"]')?.getAttribute("data-status")).toBe("ok");
+  });
+
+  it("restores a failed dashboard draft without leaving a pending read", async () => {
+    window.history.replaceState({}, "", "/extension/freelens-power/dashboard");
+    document.body.innerHTML = '<main class="freelens-power-dashboard"></main>';
+    const request = Promise.withResolvers<unknown>();
+    mocks.invoke.mockReturnValueOnce(request.promise);
+    stop = startAiChat(() => false);
+    fireEvent.click(screen.getByLabelText("Open AI assistant"));
+    const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Inspect widgets" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const { requestId } = mocks.invoke.mock.calls[0][1] as { requestId: string };
+    const listener = mocks.on.mock.calls.find(([channel]) => channel === "freelens-power:ai-read-activity")?.[1];
+    act(() => listener({}, { requestId, method: "dashboard", status: "reading" }));
+    expect(document.querySelector('[data-status="reading"]')).toBeTruthy();
+    await act(async () => request.reject(new Error("FREELENS_AI_TIMEOUT")));
+    expect(input.value).toBe("Inspect widgets");
+    expect(document.querySelector('[data-status="reading"]')).toBeNull();
+  });
+
+  it("keeps drafts and delayed failures in the originating cluster", async () => {
+    window.history.replaceState({}, "", "/overview");
+    const request = Promise.withResolvers<unknown>();
+    mocks.invoke.mockReturnValueOnce(request.promise);
+    stop = startAiChat(() => true);
+    fireEvent.click(screen.getByLabelText("Open AI assistant"));
+    const input = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    const select = (clusterId: string) =>
+      act(() => {
+        mocks.clusterId = clusterId;
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+    try {
+      fireEvent.change(input, { target: { value: "Inspect pods" } });
+      select("cluster-b");
+      expect(input.value).toBe("");
+      fireEvent.change(input, { target: { value: "Inspect nodes" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      select("cluster-a");
+      await act(async () => request.reject(new Error("FREELENS_AI_TIMEOUT")));
+      expect(input.value).toBe("Inspect pods");
+      expect(screen.queryByText(/request timed out/i)).toBeNull();
+      select("cluster-b");
+      expect(input.value).toBe("Inspect nodes");
+      expect(screen.getByText(/request timed out/i)).toBeTruthy();
+    } finally {
+      select("cluster-a");
+    }
   });
 
   it("keeps the draft and avoids IPC until a Pi model is configured", async () => {
@@ -359,7 +413,7 @@ describe("AI chat", () => {
       "freelens-power:ai-chat",
       expect.objectContaining({
         context: { clusterId: "cluster-a", screen: "/overview" },
-        systemPrompt: "Help\n\nReview",
+        workspace: undefined,
         messages: [{ role: "user", text: "Review" }],
       }),
     );
@@ -389,7 +443,7 @@ describe("AI chat", () => {
     expect(screen.queryByLabelText("AI assistant")).toBeNull();
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
-  it("adds SQLite draft guidance only when the user sends from Power Logs", async () => {
+  it("identifies Power Logs without forwarding prompt text from the renderer", async () => {
     window.history.replaceState({}, "", "/power-logs");
     await act(async () => {
       stop = startAiChat(() => true);
@@ -402,11 +456,11 @@ describe("AI chat", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalled());
     const request = mocks.invoke.mock.calls.find(([channel]) => channel === "freelens-power:ai-chat")![1] as {
-      systemPrompt: string;
+      workspace: string;
       messages: AiMessage[];
     };
-    expect(request.systemPrompt).toContain("logs(timestamp INTEGER");
-    expect(request.systemPrompt).toContain("Draft queries only: never execute them");
+    expect(request.workspace).toBe("power-logs");
+    expect(request).not.toHaveProperty("systemPrompt");
     expect(request.messages).toEqual([{ role: "user", text: "Draft an errors query" }]);
     act(() => {
       window.dispatchEvent(new Event("power-ai-close"));
@@ -438,7 +492,7 @@ describe("AI chat", () => {
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
   });
   it("shows live read activity only for the matching pending request", async () => {
-    let finish: (response: { text: string }) => void = () => {};
+    let finish: (response: { text: string; reads: unknown[] }) => void = () => {};
     mocks.invoke.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -462,7 +516,34 @@ describe("AI chat", () => {
     expect(document.querySelector('[data-method="pods"]')?.textContent).toContain("reading");
     act(() => listener({}, { requestId: request.requestId, method: "pods", status: "ok" }));
     expect(document.querySelector('[data-method="pods"]')?.getAttribute("data-status")).toBe("ok");
-    await act(async () => finish({ text: "Ready" }));
+    const fail = (reason: unknown) =>
+      act(() => listener({}, { requestId: request.requestId, method: "logs", status: "unavailable", reason }));
+    const logs = () => document.querySelector('[data-method="logs"]');
+    fail("LOG_BAD_REQUEST");
+    expect(logs()?.textContent).toContain("logs · bad request");
+    expect(tooltipText(logs())).toBe(AI_READ_FAILURES.LOG_BAD_REQUEST);
+    for (const reason of ["constructor", "raw server detail", ["FORBIDDEN"]]) {
+      fail(reason);
+      expect(logs()?.textContent).toContain("logs · unavailable");
+      expect(tooltipText(logs())).toBe("logs · unavailable");
+    }
+    await act(async () =>
+      finish({
+        text: "Ready",
+        reads: [
+          { method: "pods", status: "unavailable", reason: "NOT_FOUND" },
+          { method: "logs", status: "unavailable", reason: "raw server detail" },
+          { method: "resources", status: "ok", reason: "FORBIDDEN" },
+          { method: "nodes", status: "reading" },
+        ],
+      }),
+    );
+    const pods = document.querySelector('[data-method="pods"]');
+    expect(pods?.textContent).toContain("pods · not found");
+    expect(tooltipText(pods)).toBe(AI_READ_FAILURES.NOT_FOUND);
+    expect(tooltipText(logs())).toBe("logs · unavailable");
+    expect(tooltipText(document.querySelector('[data-method="resources"]'))).toBe("resources · read");
+    expect(document.body.innerHTML).not.toContain("raw server detail");
     act(() => listener({}, { requestId: request.requestId, method: "nodes", status: "reading" }));
     expect(document.querySelector('[data-method="nodes"]')).toBeNull();
   });

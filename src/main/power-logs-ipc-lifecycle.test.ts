@@ -84,6 +84,18 @@ describe("trusted log IPC lifecycle", () => {
       stop();
     }
   });
+  it("rejects an open that was closed before acquisition completed", async () => {
+    const stop = startPowerLogs();
+    const stream = { ...partition, streamId: "stream-example" };
+    try {
+      const opening = invoke({ ...stream, operation: "stream-open", follow: false });
+      await expect(invoke({ ...stream, operation: "stream-close" })).resolves.toBe(true);
+      await expect(opening).rejects.toThrow("unavailable");
+      await expect(invoke({ ...stream, operation: "stream-open", follow: false })).resolves.toBe(true);
+    } finally {
+      stop();
+    }
+  });
   it("shares permit waits across requests and cancels them on disable", async () => {
     vi.useFakeTimers();
     const stop = startPowerLogs();

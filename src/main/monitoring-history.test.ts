@@ -65,6 +65,20 @@ afterEach(() => {
   dispose = undefined;
 });
 describe("monitoring history IPC security", () => {
+  it("reports failed clears when storage cannot be opened", async () => {
+    state.mkdir.mockImplementationOnce(() => {
+      throw new Error("unavailable");
+    });
+    const invoke = start();
+    await expect(invoke(event(), { operation: "clear" })).rejects.toThrow("unavailable");
+    expect(state.call).not.toHaveBeenCalled();
+  });
+  it("recovers availability after a transient worker error", async () => {
+    const invoke = start();
+    state.call.mockRejectedValueOnce(new Error("History is busy"));
+    expect(await invoke(event(), { operation: "status" })).toMatchObject({ available: false });
+    expect(await invoke(event(), { operation: "status" })).toMatchObject({ available: true });
+  });
   it("accepts only live trusted root renderer frames with matching sender origins", async () => {
     const invoke = start();
     await expect(invoke(event(), { operation: "status" })).resolves.toEqual(

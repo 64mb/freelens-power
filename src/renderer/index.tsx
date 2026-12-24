@@ -32,7 +32,7 @@ import { NamespaceHealthDetails } from "./details/namespace-health-details";
 import { ResourceHealthDetails } from "./details/resource-health-details";
 import { SecretCertificateDetails } from "./details/secret-certificate-details";
 import { ServiceDiagnosticsDetails } from "./details/service-diagnostics-details";
-import { DiagnosticsPage } from "./diagnostics";
+import { DiagnosticsPage, diagnosticsIdentity } from "./diagnostics";
 import { type DiagnosticsResourceScope, focusDiagnosticsNamespace } from "./diagnostics-state";
 import { ExtensionBoundary } from "./extension-boundary";
 import { startExtensionUpdate } from "./extension-update";
@@ -109,12 +109,20 @@ export default class FreelensPowerRenderer extends Renderer.LensExtension {
     DashboardPreferencesStore.getInstanceOrCreate().loadExtension(this);
     ClusterIconsStore.getInstanceOrCreate().loadExtension(this);
     this.stopFeatures?.();
-    let disposers: (() => void)[] = [];
+    const disposers: (() => void)[] = [];
+    const disposeFeatures = () => {
+      for (const dispose of disposers.splice(0)) {
+        try {
+          dispose();
+        } catch {
+          Common.logger.warn("[Freelens Power] feature cleanup failed");
+        }
+      }
+    };
     const stop = reaction(
       () => power.enabled,
       (enabled) => {
-        for (const dispose of disposers) dispose();
-        disposers = [];
+        disposeFeatures();
         if (enabled) {
           for (const start of [
             startReadOnlyMode,
@@ -157,8 +165,7 @@ export default class FreelensPowerRenderer extends Renderer.LensExtension {
     );
     this.stopFeatures = () => {
       stop();
-      for (const dispose of disposers) dispose();
-      disposers = [];
+      disposeFeatures();
     };
   }
 
@@ -332,7 +339,8 @@ export default class FreelensPowerRenderer extends Renderer.LensExtension {
 
   private openDiagnostics = (namespace?: string, resourceScope?: DiagnosticsResourceScope) => {
     const clusterId = Renderer.Catalog.activeCluster.get()?.metadata.uid;
-    if (clusterId && (namespace || resourceScope)) focusDiagnosticsNamespace(clusterId, namespace, resourceScope);
+    if (clusterId && (namespace || resourceScope))
+      focusDiagnosticsNamespace(clusterId, namespace, resourceScope, diagnosticsIdentity());
     void this.navigate("diagnostics");
   };
 

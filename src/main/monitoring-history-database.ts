@@ -60,12 +60,19 @@ export class MonitoringHistoryDatabase {
     }
     this.prune(now);
   }
+  private cutoffs(now: number) {
+    // switch resolutions only at whole rollup boundaries to avoid counting the same sample twice
+    const raw = Math.ceil((now - 7_200_000) / 300_000) * 300_000;
+    const medium = Math.ceil((now - 86_400_000) / 1_800_000) * 1_800_000;
+    return { raw, medium };
+  }
   prune(now = Date.now()): void {
+    const { raw, medium } = this.cutoffs(now);
     this.db
       .prepare(
         "DELETE FROM points WHERE time < ? OR (resolution=30000 AND time < ?) OR (resolution=300000 AND time < ?)",
       )
-      .run(now - 604_800_000, now - 7_200_000, now - 86_400_000);
+      .run(now - 604_800_000, raw, medium);
     // reserve room for rollback journals and compaction without dropping all history
     while (this.occupiedBytes() > this.maxBytes / 4) {
       if (!this.evictOldest()) break;
@@ -93,21 +100,12 @@ export class MonitoringHistoryDatabase {
 
   query(query: HistoryQuery, now = Date.now()): HistoryPoint[] {
     this.prune(now);
+    const { raw, medium } = this.cutoffs(now);
     const rows = this.db
       .prepare(
         `SELECT time,resolution,metric,min,max,total/count AS avg,count,first,last FROM points WHERE cluster=? AND scope=? AND uid=? AND (CASE WHEN resolution=30000 THEN last ELSE time+resolution-1 END)>=? AND (CASE WHEN resolution=30000 THEN last ELSE time END)<=? AND ((time>=? AND resolution=30000) OR (time<? AND time>=? AND resolution=300000) OR (time<? AND resolution=1800000)) ORDER BY time LIMIT 20000`,
       )
-      .all(
-        query.clusterId,
-        query.scope,
-        query.uid,
-        query.from,
-        query.to,
-        now - 7_200_000,
-        now - 7_200_000,
-        now - 86_400_000,
-        now - 86_400_000,
-      );
+      .all(query.clusterId, query.scope, query.uid, query.from, query.to, raw, raw, medium, medium);
     return rows.map((row) => ({
       time: Number(row.resolution) === 30_000 ? Number(row.last) : Number(row.time),
       resolution: Number(row.resolution),

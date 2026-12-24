@@ -4,6 +4,11 @@ const REDACTED = "[REDACTED]";
 const annotation = "kubectl.kubernetes.io/last-applied-configuration";
 const payloadFields = new Set(["data", "stringData", "binaryData"]);
 
+// encoded mappings require a colon or an escape sequence, plain names and status values need no parsing
+function mayContainMapping(value: string) {
+  return value.includes(":") || value.includes("\\");
+}
+
 export function isKubernetesPayloadResource(value: unknown): boolean {
   return (
     !!value &&
@@ -18,6 +23,7 @@ export function redactKubernetesPayload(value: unknown, approvedKind?: string): 
   const visit = (item: unknown, depth: number, resourceHint = false, listHint = false): unknown => {
     if (--remaining < 0 || depth > 64) return REDACTED;
     if (typeof item === "string") {
+      if (!mayContainMapping(item)) return item;
       try {
         JSON.parse(item);
         return redactKubernetesJsonText(item);
@@ -139,6 +145,7 @@ export function redactKubernetesJsonText(text: string, encodedDepth = 0): string
     for (const child of node.children ?? []) visit(child, undefined, resourceHint);
     if (tokens[node.start]?.startsWith('"')) {
       const value = JSON.parse(tokens[node.start]) as string;
+      if (key !== annotation && !mayContainMapping(value)) return;
       try {
         JSON.parse(value);
         const safe = redactKubernetesJsonText(value, encodedDepth + 1);
@@ -297,6 +304,7 @@ export function redactKubernetesYamlText(text: string, encodedDepth = 0): string
           else if (
             isScalar(node) &&
             typeof node.value === "string" &&
+            mayContainMapping(node.value) &&
             (node !== doc.contents || node.value.trim() !== source.trim())
           ) {
             try {

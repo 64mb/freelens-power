@@ -51,9 +51,12 @@ function event() {
     sender: Object.assign(new EventEmitter(), { mainFrame, getURL: () => mainFrame.url, isDestroyed: () => false }),
   };
 }
-function content(value: unknown) {
+function content(value: unknown, chunkSize = Number.MAX_SAFE_INTEGER) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  mocks.read.mockImplementation(async (buffer: Buffer) => ({ bytesRead: buffer.write(text, "utf8") }));
+  const data = Buffer.from(text);
+  mocks.read.mockImplementation(async (buffer: Buffer, offset: number, length: number, position: number) => ({
+    bytesRead: data.copy(buffer, offset, position, position + Math.min(chunkSize, length)),
+  }));
 }
 function snapshot() {
   return structuredClone({ dashboard: mocks.dashboard, ai: mocks.ai });
@@ -96,6 +99,18 @@ it("reads only the native selected regular file and confirms list counts before 
   expect(mocks.ai.readOnly).toBe(true);
   stop();
   expect(mocks.handlers.size).toBe(0);
+});
+
+it("reads short chunks to EOF and rejects trailing data after a complete JSON prefix", async () => {
+  const stop = startSettingsImport();
+  const handler = mocks.handlers.get(SETTINGS_IMPORT)!;
+  const encoded = JSON.stringify(fixture());
+  content(`${encoded}invalid`, Buffer.byteLength(encoded));
+  expect(await handler(event())).toBe("error");
+  expect(mocks.showMessageBox).not.toHaveBeenCalled();
+  content(encoded, 32);
+  expect(await handler(event())).toBe("restored");
+  stop();
 });
 
 it("rejects websites, forged frames and changed frame URLs before opening a native file dialog", async () => {

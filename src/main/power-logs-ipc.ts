@@ -240,7 +240,8 @@ export function startPowerLogs(): () => void {
           streamOwners.set(key, entry);
           try {
             await acquirePowerLogStream(request.clusterId, request.streamId, request.follow);
-            if (!allowed() || fingerprint(request) !== contextId) throw new Error("Log context changed");
+            if (streamOwners.get(key) !== entry || !allowed() || fingerprint(request) !== contextId)
+              throw new Error("Log context changed");
             entry.expiresAt = Date.now() + 35000;
           } catch (error) {
             if (streamOwners.get(key) === entry) {

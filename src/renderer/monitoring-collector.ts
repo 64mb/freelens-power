@@ -30,6 +30,8 @@ let snapshot: MonitoringSnapshot | undefined;
 let pending: Promise<MonitoringSnapshot> | undefined;
 let extraPending: Promise<MonitoringSnapshot> | undefined;
 let extraTime = 0;
+let baseErrors: string[] = [];
+let diagnosticsErrors: string[] = [];
 let epoch = 0;
 let collectingIdentity: string | undefined;
 const activeIdentity = () => {
@@ -45,6 +47,8 @@ export function resetMonitoringCollector(): void {
   pending = undefined;
   extraPending = undefined;
   extraTime = 0;
+  baseErrors = [];
+  diagnosticsErrors = [];
   collectingIdentity = undefined;
 }
 
@@ -82,6 +86,11 @@ export async function getMonitoringSnapshot(diagnostics = false): Promise<Monito
         ]);
         if (current !== epoch || activeIdentity() !== identity) throw new Error("Cluster changed during collection");
         const [metrics, nodes, pods, podMetrics] = results;
+        baseErrors = results.flatMap((result, i) =>
+          result.status === "rejected" || result.value == null
+            ? [`${["Node metrics", "Nodes", "Pods", "Pod metrics"][i]} unavailable or access denied`]
+            : [],
+        );
         const next: MonitoringSnapshot = {
           owners: snapshot?.owners,
           events: snapshot?.events,
@@ -93,11 +102,7 @@ export async function getMonitoringSnapshot(diagnostics = false): Promise<Monito
           nodes: nodes.status === "fulfilled" ? (nodes.value ?? undefined) : undefined,
           pods: pods.status === "fulfilled" ? (pods.value ?? undefined) : undefined,
           podMetrics: podMetrics.status === "fulfilled" ? (podMetrics.value ?? undefined) : undefined,
-          errors: results.flatMap((result, i) =>
-            result.status === "rejected" || result.value === null
-              ? [`${["Node metrics", "Nodes", "Pods", "Pod metrics"][i]} unavailable or access denied`]
-              : [],
-          ),
+          errors: [...baseErrors, ...diagnosticsErrors],
         };
         snapshot = next;
         for (const listener of listeners) listener(next);
@@ -138,22 +143,20 @@ export async function getMonitoringSnapshot(diagnostics = false): Promise<Monito
           ) as DiagnosticsObject[];
         const events = results[apis.length];
         const pvcs = results[apis.length + 1];
+        diagnosticsErrors = results.flatMap((result, index) =>
+          result.status === "rejected" || result.value == null
+            ? [
+                `${["ReplicaSets", "Deployments", "StatefulSets", "DaemonSets", "Jobs", "CronJobs", "Events", "PVCs"][index]} unavailable or access denied`,
+              ]
+            : [],
+        );
         snapshot = {
           ...(snapshot ?? base),
           diagnosticsTime: Date.now(),
           owners,
-          events: events.status === "fulfilled" ? (events.value as DiagnosticsEvent[]) : undefined,
-          pvcs: pvcs.status === "fulfilled" ? (pvcs.value as DiagnosticsObject[]) : undefined,
-          errors: [
-            ...(snapshot ?? base).errors,
-            ...results.flatMap((result, index) =>
-              result.status === "rejected"
-                ? [
-                    `${["ReplicaSets", "Deployments", "StatefulSets", "DaemonSets", "Jobs", "CronJobs", "Events", "PVCs"][index]} unavailable or access denied`,
-                  ]
-                : [],
-            ),
-          ],
+          events: events.status === "fulfilled" && events.value ? (events.value as DiagnosticsEvent[]) : undefined,
+          pvcs: pvcs.status === "fulfilled" && pvcs.value ? (pvcs.value as DiagnosticsObject[]) : undefined,
+          errors: [...baseErrors, ...diagnosticsErrors],
         };
         extraTime = Date.now();
         for (const listener of listeners) listener(snapshot);

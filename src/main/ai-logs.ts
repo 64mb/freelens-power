@@ -1,18 +1,37 @@
 import { redactAiTerminalText } from "../common/ai-terminal-context";
+import { AiReadError } from "./ai-read-errors";
 import { type AiReadRequest, aiReadQuery } from "./ai-resources";
 
 export interface AiLogQuery {
   path: string;
-  query: { tailLines: 100; limitBytes: 65536; follow: false; timestamps: false };
+  query: { tailLines: 100; limitBytes: 65536; follow: false; timestamps: false; container?: string; previous?: true };
 }
 
 export function aiLogQuery(request: AiReadRequest): AiLogQuery {
   if (request.method !== "logs") throw new Error("Unsupported log method");
+  if (
+    (request.container != null &&
+      (typeof request.container !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(request.container))) ||
+    (request.previous != null && typeof request.previous !== "boolean") ||
+    !request.name ||
+    !request.namespace ||
+    request.labelSelector != null ||
+    request.fieldSelector != null ||
+    request.page != null
+  )
+    throw new AiReadError("INVALID_LOG_QUERY");
   const resource = aiReadQuery({ method: "pods", name: request.name, namespace: request.namespace });
-  if (!resource.name || !resource.namespace) throw new Error("Select a pod and namespace to inspect logs");
+  if (!resource.name || !resource.namespace) throw new AiReadError("INVALID_LOG_QUERY");
   return {
     path: `/api/v1/namespaces/${resource.namespace}/pods/${resource.name}/log`,
-    query: { tailLines: 100, limitBytes: 65536, follow: false, timestamps: false },
+    query: {
+      tailLines: 100,
+      limitBytes: 65536,
+      follow: false,
+      timestamps: false,
+      ...(request.container ? { container: request.container } : {}),
+      ...(request.previous ? { previous: true } : {}),
+    },
   };
 }
 

@@ -69,6 +69,23 @@ async function query(db: PowerLogsDatabase, captureId: string, sql: string, quer
 }
 
 describe("temporary native log captures", () => {
+  it("rejects linked storage roots before changing permissions or cleaning pending captures", () => {
+    const root = mkdtempSync(join(tmpdir(), "power-logs-root-"));
+    try {
+      const outside = join(root, "outside");
+      const pending = join(outside, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pending");
+      mkdirSync(pending, { recursive: true });
+      const mode = statSync(outside).mode;
+      const link = join(root, "link");
+      symlinkSync(outside, link);
+      expect(() => new PowerLogsDatabase(link)).toThrow("unavailable");
+      expect(() => new PowerLogsDatabase(join(root, "session"), link)).toThrow("unavailable");
+      expect(existsSync(pending)).toBe(true);
+      expect(statSync(outside).mode).toBe(mode);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("keeps existing capture capacity and expiry when settings change", async () => {
     const { db } = database();
     applyPowerLogsLimits({ captureRows: 2, ttlMs: 120000 });

@@ -1,6 +1,12 @@
 import { POWER_LOGS_LIMITS as L } from "../common/power-logs";
 
-type Wait = { timer: ReturnType<typeof setTimeout>; reject: (error: Error) => void; detach: () => void };
+type Wait = {
+  lane: "start" | "bytes";
+  timer?: ReturnType<typeof setTimeout>;
+  schedule: () => void;
+  reject: (error: Error) => void;
+  detach: () => void;
+};
 type Stream = {
   follow: boolean;
   active: boolean;
@@ -110,24 +116,37 @@ export async function requestPowerLogPermit(clusterId: string, bytes?: number, s
     now = Date.now();
   if (pendingCount(budget) >= 16) throw new Error("Log request queue is full");
   const lane = bytes === undefined ? "start" : "bytes";
-  const start = Math.max(now, budget[lane]);
-  budget[lane] = start + (bytes === undefined ? 1000 / L.requestsPerSecond : (bytes / L.bytesPerSecond) * 1000);
-  if (start <= now) return;
+  const duration = bytes === undefined ? 1000 / L.requestsPerSecond : (bytes / L.bytesPerSecond) * 1000;
+  const first = () => [...budget.pending].find((wait) => wait.lane === lane);
+  const queued = first();
+  if (!queued && budget[lane] <= now) {
+    budget[lane] = now + duration;
+    return;
+  }
   await new Promise<void>((resolve, reject) => {
     const finish = (error?: Error) => {
       clearTimeout(wait.timer);
       wait.detach();
+      const head = first() === wait;
       budget.pending.delete(wait);
       if (error) reject(error);
-      else resolve();
+      else {
+        budget[lane] = Date.now() + duration;
+        resolve();
+      }
+      if (head) first()?.schedule();
     };
     const abort = () => finish(new Error("Log request canceled"));
     const wait: Wait = {
-      timer: setTimeout(() => finish(), Math.ceil(start - now)),
+      lane,
+      schedule: () => {
+        wait.timer = setTimeout(() => finish(), Math.max(0, Math.ceil(budget[lane] - Date.now())));
+      },
       reject,
       detach: () => signal?.removeEventListener("abort", abort),
     };
     budget.pending.add(wait);
     signal?.addEventListener("abort", abort, { once: true });
+    if (!queued) wait.schedule();
   });
 }

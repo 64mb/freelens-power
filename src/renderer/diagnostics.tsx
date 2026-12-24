@@ -197,6 +197,10 @@ function ConsumerStatus({ pods }: { pods: DiagnosticsObject[] }) {
 type Tab = "Consumers" | "Timeline" | "Pending" | "Not ready";
 const hidden = () => document.visibilityState === "hidden";
 const activeId = () => Renderer.Catalog.activeCluster.get()?.metadata.uid;
+export const diagnosticsIdentity = () => {
+  const cluster = Renderer.Catalog.activeCluster.get();
+  return JSON.stringify([cluster?.metadata.uid, cluster?.spec?.kubeconfigContext]);
+};
 const groupKey = (group: ConsumerGroup) => `${group.namespace}/${group.identity}`;
 function resourceText(value: number | undefined, metric: "cpu" | "memory"): string {
   if (value === undefined) return "Unavailable";
@@ -363,10 +367,6 @@ export function ClusterDiagnosticsOverview({ onOpenDiagnostics }: { onOpenDiagno
     let disposed = false;
     let generation = 0;
     let loading = false;
-    const identity = () => {
-      const cluster = Renderer.Catalog.activeCluster.get();
-      return `${cluster?.metadata.uid ?? ""}:${cluster?.spec.kubeconfigContext ?? ""}`;
-    };
     const load = async () => {
       if (disposed || loading || hidden()) return;
       if (!activeId()) {
@@ -374,23 +374,30 @@ export function ClusterDiagnosticsOverview({ onOpenDiagnostics }: { onOpenDiagno
         return;
       }
       const current = generation;
-      const context = identity();
+      const context = diagnosticsIdentity();
       loading = true;
       try {
         const next = await getMonitoringSnapshot(true);
-        if (disposed || current !== generation || identity() !== context || next.clusterId !== activeId() || hidden())
+        if (
+          disposed ||
+          current !== generation ||
+          diagnosticsIdentity() !== context ||
+          next.clusterId !== activeId() ||
+          hidden()
+        )
           return;
         setSnapshot(next);
         setError("");
       } catch {
-        if (!disposed && current === generation && identity() === context && !hidden())
+        if (!disposed && current === generation && diagnosticsIdentity() === context && !hidden())
           setError("Diagnostics unavailable or access denied");
       } finally {
-        loading = false;
+        if (current === generation) loading = false;
       }
     };
-    const stop = reaction(identity, () => {
+    const stop = reaction(diagnosticsIdentity, () => {
       generation++;
+      loading = false;
       setSnapshot(undefined);
       setExpanded([]);
       setError("");
@@ -398,6 +405,7 @@ export function ClusterDiagnosticsOverview({ onOpenDiagnostics }: { onOpenDiagno
     });
     const visibility = () => {
       generation++;
+      loading = false;
       if (!hidden()) void load();
     };
     const timer = window.setInterval(() => void load(), 1000);
@@ -421,7 +429,7 @@ export function ClusterDiagnosticsOverview({ onOpenDiagnostics }: { onOpenDiagno
   const open = () => {
     const clusterId = activeId();
     if (!clusterId) return;
-    focusDiagnosticsAttention(clusterId);
+    focusDiagnosticsAttention(clusterId, diagnosticsIdentity());
     onOpenDiagnostics();
   };
   return (
@@ -439,7 +447,7 @@ export function ClusterDiagnosticsOverview({ onOpenDiagnostics }: { onOpenDiagno
           }
           const clusterId = activeId();
           if (!clusterId) return;
-          focusDiagnosticsTimeline(clusterId);
+          focusDiagnosticsTimeline(clusterId, diagnosticsIdentity());
           onOpenDiagnostics();
         }}
       />
@@ -509,7 +517,8 @@ export function ClusterDiagnosticsOverview({ onOpenDiagnostics }: { onOpenDiagno
 }
 
 export function DiagnosticsPage() {
-  const initial = useRef(readDiagnosticsState(activeId() ?? "")).current;
+  const stateIdentity = useRef(diagnosticsIdentity());
+  const initial = useRef(readDiagnosticsState(activeId() ?? "", stateIdentity.current)).current;
   const scrollContainer = useRef<HTMLDivElement>(null);
   const stateCluster = useRef(activeId() ?? "");
   const [tab, setTab] = useState<Tab>(initial.tab);
@@ -556,7 +565,7 @@ export function DiagnosticsPage() {
     scrollTop: viewState.current.scrollTop,
   };
   useEffect(() => {
-    return () => saveDiagnosticsState(stateCluster.current, viewState.current);
+    return () => saveDiagnosticsState(stateCluster.current, viewState.current, stateIdentity.current);
   }, [initial]);
   useEffect(() => {
     const focusNamespace = (event: Event) => {
@@ -602,7 +611,7 @@ export function DiagnosticsPage() {
     const focusTimeline = (event: Event) => {
       const detail = (event as CustomEvent<{ clusterId: string }>).detail;
       if (!detail || detail.clusterId !== stateCluster.current || detail.clusterId !== activeId()) return;
-      viewState.current = readDiagnosticsState(detail.clusterId);
+      viewState.current = readDiagnosticsState(detail.clusterId, stateIdentity.current);
       setTab("Timeline");
       setNamespaceScope(undefined);
       setResourceScope(undefined);
@@ -632,13 +641,16 @@ export function DiagnosticsPage() {
     let loading = false;
     const clear = () => {
       generation++;
+      loading = false;
       previous.current = undefined;
       known.current.clear();
       setSnapshot(undefined);
       setObserved([]);
-      saveDiagnosticsState(stateCluster.current, viewState.current);
+      saveDiagnosticsState(stateCluster.current, viewState.current, stateIdentity.current);
       stateCluster.current = activeId() ?? "";
-      const restored = readDiagnosticsState(stateCluster.current);
+      stateIdentity.current = diagnosticsIdentity();
+      const restored = readDiagnosticsState(stateCluster.current, stateIdentity.current);
+      saveDiagnosticsState(stateCluster.current, restored, stateIdentity.current);
       setTab(restored.tab);
       setFilter(restored.filter);
       setNamespaceScope(restored.namespaceScope);
@@ -704,10 +716,10 @@ export function DiagnosticsPage() {
       } catch {
         if (!disposed && current === generation) setError("Diagnostics unavailable or access denied");
       } finally {
-        loading = false;
+        if (current === generation) loading = false;
       }
     };
-    const stop = reaction(activeId, () => {
+    const stop = reaction(diagnosticsIdentity, () => {
       clear();
       void load();
     });

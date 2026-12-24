@@ -83,3 +83,24 @@ describe("AI log summaries", () => {
     expect(summarizeAiLogs("")).toMatchObject({ errorLines: 0, sampledNonemptyLines: 0 });
   });
 });
+
+it("accepts only a single container name and a boolean previous flag in bounded pod logs", () => {
+  const request = {
+    method: "logs",
+    namespace: "default",
+    name: "example",
+    container: "worker-1",
+    previous: true,
+  } as const;
+  expect(aiLogQuery(request).query).toMatchObject({
+    container: "worker-1",
+    previous: true,
+    follow: false,
+    tailLines: 100,
+    limitBytes: 65536,
+  });
+  for (const container of ["", "worker&follow=true", "../", "a".repeat(64), "bad-"]) {
+    expect(() => aiLogQuery({ ...request, container })).toThrow("INVALID_LOG_QUERY");
+  }
+  expect(() => aiLogQuery({ ...request, previous: "true" as unknown as boolean })).toThrow("INVALID_LOG_QUERY");
+});
