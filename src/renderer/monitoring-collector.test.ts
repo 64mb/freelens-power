@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   cluster: "cluster-a",
   context: "context-a",
+  events: vi.fn(),
   metrics: vi.fn(),
   nodes: vi.fn(),
   pods: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("@freelensapp/extensions", () => ({
       activeCluster: { get: () => ({ metadata: { uid: state.cluster }, spec: { kubeconfigContext: state.context } }) },
     },
     K8sApi: {
+      eventApi: { list: state.events },
       nodesMetricsApi: { list: state.metrics },
       nodesApi: { list: state.nodes },
       podsApi: { list: state.pods },
@@ -37,6 +39,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   state.cluster = "cluster-a";
   state.context = "context-a";
+  state.events.mockReset().mockResolvedValue([]);
   state.metrics.mockReset().mockResolvedValue([]);
   state.nodes.mockReset().mockResolvedValue([]);
   state.pods.mockReset().mockResolvedValue([]);
@@ -165,4 +168,22 @@ it("keeps node usage when resource inventory is incomplete and uses the source t
     resourceStatus: expect.stringContaining("incomplete"),
   });
   expect(getNodeSample(data, "worker", "replaced")).toBeUndefined();
+});
+
+it("keeps unavailable diagnostics marked through independent base refreshes until recovery", async () => {
+  state.events.mockResolvedValueOnce(null);
+  state.nodes.mockResolvedValueOnce(null);
+  const initial = await getMonitoringSnapshot(true);
+  expect(initial.events).toBeUndefined();
+  expect(initial.errors).toContain("Events unavailable or access denied");
+  expect(initial.errors).toContain("Nodes unavailable or access denied");
+
+  await vi.advanceTimersByTimeAsync(30_001);
+  const base = await getMonitoringSnapshot();
+  expect(base.errors).toContain("Events unavailable or access denied");
+  expect(base.errors).not.toContain("Nodes unavailable or access denied");
+
+  const recovered = await getMonitoringSnapshot(true);
+  expect(recovered.events).toEqual([]);
+  expect(recovered.errors).not.toContain("Events unavailable or access denied");
 });

@@ -51,6 +51,16 @@ describe("local numeric monitoring history", () => {
     expect(db.status().samples).toBe(0);
     db.close();
   });
+  it("counts each sample once when a resolution cutoff falls inside a rollup", () => {
+    const db = new MonitoringHistoryDatabase(path());
+    const now = Math.floor(Date.now() / 1_800_000) * 1_800_000 + 15_000;
+    for (const age of [7_200_000, 86_400_000]) {
+      const time = now - age + (age === 7_200_000 ? 30_000 : 300_000);
+      db.append([{ ...identity, time, values: { cpu: 3 } }], now);
+      expect(db.query({ ...identity, from: time, to: time }, now)).toHaveLength(1);
+    }
+    db.close();
+  });
   it("expires old data and bounds physical storage", () => {
     const now = Date.now();
     const db = new MonitoringHistoryDatabase(path(), 96 * 1024);

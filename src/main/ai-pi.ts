@@ -317,12 +317,14 @@ export class PiResponseRelay {
       throw new Error("CLI request failed. Check CLI authentication and model access");
     };
     if (this.invalid) fail();
+    const failed =
+      event.type === "error" || (event.type === "message_update" && event.assistantMessageEvent?.type === "error");
     if (
       event.type === "agent_start" ||
       (event.type === "message_start" && event.message?.role === "assistant") ||
-      event.type === "error" ||
-      (event.type === "message_update" && event.assistantMessageEvent?.type === "error")
+      failed
     ) {
+      if (failed && !this.started) this.hasCalls = false;
       this.call = undefined;
       this.started = false;
       this.completed = false;
@@ -332,7 +334,7 @@ export class PiResponseRelay {
     if (event.type === "message_update" && typeof item?.type === "string" && item.type.startsWith("toolcall")) {
       this.hasCalls = true;
       if (
-        (item.type === "toolcall_start" && item.toolName !== "freelens_response") ||
+        (item.type === "toolcall_start" && item.toolName !== undefined && item.toolName !== "freelens_response") ||
         (item.type === "toolcall_end" && item.toolCall?.name !== "freelens_response")
       )
         fail();

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { Common, Main } from "@freelensapp/extensions";
 import { BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { reaction } from "mobx";
@@ -18,6 +19,7 @@ import { aiFailureCode, runAiChat } from "./ai";
 import { aiApiKeyStatus, setAiApiKey } from "./ai-api-key";
 import { discoverAiResources } from "./ai-discovery";
 import { PiAiResponseError } from "./ai-pi";
+import { AiReadError, nativeReadError } from "./ai-read-errors";
 import { aiReadPath } from "./ai-resources";
 import { getDashboardAiAccess } from "./dashboard-ai";
 import { powerIpc } from "./power-ipc";
@@ -27,6 +29,17 @@ import {
   renewPowerLogStream,
   requestPowerLogPermit,
 } from "./power-logs-budget";
+
+// an editor can replace the file without changing the catalog ID, path or context name
+function kubeConfigRevision(path: string): string | undefined {
+  if (!path) return undefined;
+  try {
+    const { dev, ino, size, mtimeNs, ctimeNs } = statSync(path, { bigint: true });
+    return [dev, ino, size, mtimeNs, ctimeNs].join(":");
+  } catch {
+    return undefined;
+  }
+}
 
 function trusted(event: IpcMainInvokeEvent): boolean {
   const window = BrowserWindow.fromWebContents(event.sender);
@@ -57,10 +70,15 @@ export function startAiIpc(): () => void {
   powerIpc.handle(AI_CHAT_CHANNEL, async (event, request: AiChatRequest) => {
     const preferences = AiPreferencesStore.getInstanceOrCreate<AiPreferencesStore>();
     if (!trusted(event) || !preferences.enabled) throw new Error("AI assistant is disabled or unavailable");
+    if (!request?.context || typeof request.context !== "object") throw new Error("Invalid AI request");
     if (request?.requestId !== undefined && !validAiRequestId(request.requestId))
       throw new Error("Invalid AI request identifier");
     const frame = event.senderFrame;
-    const frameUrl = frame?.url;
+    if (!frame) throw new Error("AI sender unavailable");
+    const frameUrl = frame.url;
+    const host = new URL(frameUrl).hostname;
+    if (host !== "renderer.freelens.app" && host !== `${request?.context?.clusterId}.renderer.freelens.app`)
+      throw new Error("AI cluster context mismatch");
     if (pending.has(event.sender.id)) throw new Error("An AI request is already running");
     const controller = new AbortController();
     pending.set(event.sender.id, controller);
@@ -109,10 +127,32 @@ export function startAiIpc(): () => void {
         (id) => {
           const cluster = Main.Catalog.getClusterById(id);
           if (!cluster) throw new Error("Select a registered cluster first");
+          const { contextName, kubeConfigPath } = cluster;
+          const revision = kubeConfigRevision(kubeConfigPath);
+          let stale = false;
+          const assertCurrent = () => {
+            const current = Main.Catalog.getClusterById(id);
+            if (
+              stale ||
+              frame.detached ||
+              !current ||
+              current.contextName !== contextName ||
+              current.kubeConfigPath !== kubeConfigPath ||
+              (kubeConfigPath && (!revision || kubeConfigRevision(kubeConfigPath) !== revision))
+            ) {
+              stale = true;
+              throw new AiReadError("CONTEXT_CHANGED");
+            }
+          };
           return {
             discover: async (signal) => {
               const api = Main.K8sApi.KubeJsonApi.forCluster.call(undefined, id);
-              return discoverAiResources((path) => api.get(path, undefined, { signal }), signal);
+              const resources = await discoverAiResources((path) => {
+                assertCurrent();
+                return api.get(path, undefined, { signal });
+              }, signal);
+              assertCurrent();
+              return resources;
             },
             readLogs: async (query, signal) => {
               const streamId = randomUUID();
@@ -133,11 +173,15 @@ export function startAiIpc(): () => void {
                 }, 10000);
                 await requestPowerLogPermit(id, undefined, controller.signal);
                 if (controller.signal.aborted) throw new Error("AI request canceled");
+                assertCurrent();
                 // the host exposes [forCluster] through a non-callable legacy proxy whose methods remain callable
                 const response = await Main.K8sApi.KubeJsonApi.forCluster
                   .call(undefined, id)
                   .getResponse(query.path, { query: query.query }, { signal: controller.signal });
-                if (!response.ok) throw new Error("Log summary is unavailable");
+                if (!response.ok) {
+                  await response.body?.cancel().catch(() => {});
+                  throw nativeReadError({ code: response.status }, true);
+                }
                 if (!response.body) throw new Error("Log summary is unavailable");
                 const reader = response.body.getReader();
                 const chunks: Uint8Array[] = [];
@@ -147,7 +191,7 @@ export function startAiIpc(): () => void {
                     const { done, value } = await reader.read();
                     if (done) break;
                     bytes += value.byteLength;
-                    if (bytes > 65536) throw new Error("Log summary exceeds the safety limit");
+                    if (bytes > query.query.limitBytes) throw new Error("Log summary exceeds the safety limit");
                     chunks.push(value);
                   }
                 } finally {
@@ -155,6 +199,7 @@ export function startAiIpc(): () => void {
                 }
                 const text = Buffer.concat(chunks).toString("utf8");
                 if (text.length) await requestPowerLogPermit(id, Buffer.byteLength(text), controller.signal);
+                assertCurrent();
                 return text;
               } finally {
                 clearTimeout(timeout);
@@ -165,13 +210,35 @@ export function startAiIpc(): () => void {
             },
             read: async (query, signal) => {
               if (controller.signal.aborted || signal?.aborted) throw new Error("AI request canceled");
+              assertCurrent();
               if (query.resource) {
                 const api = Main.K8sApi.KubeJsonApi.forCluster.call(undefined, id);
-                return api.get(aiReadPath(query), undefined, { signal: signal ?? controller.signal });
+                const params = query.name
+                  ? undefined
+                  : {
+                      query: {
+                        limit: 200,
+                        ...(query.labelSelector ? { labelSelector: query.labelSelector } : {}),
+                        ...(query.fieldSelector ? { fieldSelector: query.fieldSelector } : {}),
+                        ...(query.continue ? { continue: query.continue } : {}),
+                      },
+                    };
+                const data = await api.get(aiReadPath(query), params, { signal: signal ?? controller.signal });
+                assertCurrent();
+                if (
+                  !data ||
+                  typeof data !== "object" ||
+                  Array.isArray(data) ||
+                  (!query.name && !Array.isArray((data as { items?: unknown }).items))
+                )
+                  throw new Error("Invalid Kubernetes response");
+                return data;
               }
-              return query.name
-                ? Main.K8s.getResource(id, { ...query, name: query.name })
+              const result = query.name
+                ? await Main.K8s.getResource(id, { ...query, name: query.name })
                 : { items: await Main.K8s.queryCluster(id, query) };
+              assertCurrent();
+              return result;
             },
           };
         },
@@ -212,7 +279,7 @@ export function startAiIpc(): () => void {
             controller.abort();
           }
         },
-        request.context?.clusterId ? undefined : getDashboardAiAccess(event.sender),
+        request.context?.clusterId || frame !== event.sender.mainFrame ? undefined : getDashboardAiAccess(event.sender),
       );
       controller.signal.throwIfAborted();
       return response;

@@ -62,7 +62,12 @@ export function startSettingsImport(): () => void {
         const metadata = await file.stat();
         if (!metadata.isFile() || metadata.size > MAX_BYTES) return "error";
         const buffer = Buffer.alloc(MAX_BYTES + 1);
-        const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+        let bytesRead = 0;
+        while (bytesRead < buffer.length) {
+          const chunk = await file.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+          if (!chunk.bytesRead) break;
+          bytesRead += chunk.bytesRead;
+        }
         if (bytesRead > MAX_BYTES) return "error";
         backup = parseSettingsImport(JSON.parse(buffer.subarray(0, bytesRead).toString("utf8")));
       } finally {

@@ -142,6 +142,24 @@ describe("shared main process log budget", () => {
     cancelPowerLogPermits();
     expect((await settled).every((value) => value.status === "rejected")).toBe(true);
   });
+  it("charges only granted permits when a queued transfer is canceled", async () => {
+    await requestPowerLogPermit("cluster-example", 1024 * 1024);
+    const controller = new AbortController();
+    const canceled = expect(requestPowerLogPermit("cluster-example", 1024 * 1024, controller.signal)).rejects.toThrow(
+      "canceled",
+    );
+    let ready = false;
+    const pending = requestPowerLogPermit("cluster-example", 1024).then(() => {
+      ready = true;
+    });
+    controller.abort();
+    await canceled;
+    await vi.advanceTimersByTimeAsync(999);
+    expect(ready).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ready).toBe(true);
+    await pending;
+  });
   it("cancels pending permits on disable, stop or caller abort", async () => {
     await requestPowerLogPermit("cluster-example");
     const controller = new AbortController();

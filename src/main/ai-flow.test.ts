@@ -226,7 +226,7 @@ describe("AI native log flow", () => {
     const readLogs = vi.fn();
     const response = await runAiChat(request, () => ({ read: vi.fn(), readLogs }));
     expect(readLogs).not.toHaveBeenCalled();
-    expect(response.reads).toEqual([{ method: "logs", status: "unavailable" }]);
+    expect(response.reads).toEqual([{ method: "logs", status: "unavailable", reason: "UNKNOWN_POD_REF" }]);
   });
 
   it("reports fixed progress in read order and isolates observer errors", async () => {
@@ -250,7 +250,7 @@ describe("AI native log flow", () => {
       { method: "nodes", status: "reading" },
       { method: "nodes", status: "ok" },
       { method: "logs", status: "reading" },
-      { method: "logs", status: "unavailable" },
+      { method: "logs", status: "unavailable", reason: "UNKNOWN_POD_REF" },
     ]);
   });
 
@@ -326,8 +326,7 @@ describe("AI native log flow", () => {
     controller.abort();
     await expect(runAiChat(request, resolver, controller.signal)).rejects.toBeDefined();
     expect(spawnMock).not.toHaveBeenCalled();
-    expect(resolver.mock.results[0].value.read).not.toHaveBeenCalled();
-    expect(resolver.mock.results[0].value.readLogs).not.toHaveBeenCalled();
+    expect(resolver).not.toHaveBeenCalled();
   });
 });
 
@@ -690,6 +689,26 @@ describe("Pi native read flow", () => {
 });
 
 describe("AI dashboard flow", () => {
+  it("reports a failed widget once across parallel and later duplicate reads", async () => {
+    const tool = { method: "dashboard", name: "status" };
+    const { prompts } = mockTurns([
+      { tool: [tool, tool], text: "" },
+      { tool, text: "" },
+      { tool: null, text: "Unavailable" },
+    ]);
+    const read = vi.fn().mockRejectedValue(new Error("private widget details"));
+    const activity = vi.fn();
+    const result = await runAiChat({ ...request, context: {} }, vi.fn(), undefined, activity, undefined, {
+      widgets: [{ id: "status", title: "Status", url: "https://example.com/status" }],
+      read,
+    });
+    expect(read).toHaveBeenCalledOnce();
+    expect(activity).toHaveBeenCalledTimes(2);
+    expect(result.reads).toEqual([{ method: "dashboard", status: "unavailable" }]);
+    expect(prompts[2].match(/READ_UNAVAILABLE/g)).toHaveLength(3);
+    expect(prompts[2]).not.toContain("private widget details");
+  });
+
   it.each([
     "codex",
     "claude",
@@ -741,5 +760,121 @@ describe("AI dashboard flow", () => {
     });
     expect(read).not.toHaveBeenCalled();
     expect(result.reads).toEqual([{ method: "dashboard", status: "unavailable" }]);
+  });
+});
+
+describe("targeted cluster evidence", () => {
+  it("adds workspace guidance outside the user prompt limit for the appropriate workspace", async () => {
+    const { prompts } = mockTurns([
+      { tool: null, text: "Done" },
+      { tool: null, text: "Done" },
+    ]);
+    const systemPrompt = "a".repeat(20000);
+    const resolve = () => ({ read: vi.fn() });
+    await runAiChat({ ...request, workspace: "power-logs", systemPrompt }, resolve);
+    expect(prompts[0]).toContain("read-only pods and logs tools");
+    expect(prompts[0]).toContain("Draft queries only: never execute them, call a SQL execution tool");
+    await runAiChat({ ...request, workspace: "dashboard", systemPrompt }, resolve);
+    expect(prompts[1]).not.toContain("configured Dashboard widgets");
+    await expect(
+      runAiChat({ ...request, workspace: "power-logs", systemPrompt: systemPrompt + "a" }, resolve),
+    ).rejects.toThrow("Invalid AI request");
+  });
+
+  it.each(["codex", "claude", "pi"])("reads all log variants independently via %s", async (provider) => {
+    const logs = { method: "logs", ref: "pod-1", container: "worker" };
+    const { prompts } = mockTurns(
+      [
+        { tool: { method: "pods", namespace: "default", labelSelector: "app=web" }, text: "" },
+        {
+          tool: [logs, { ...logs, previous: true }, { ...logs, container: "sidecar" }, { ...logs, previous: false }],
+          text: "",
+        },
+        { tool: null, text: "Done" },
+      ],
+      provider,
+    );
+    const read = vi.fn().mockResolvedValue({
+      items: [
+        {
+          metadata: { name: "web-1", namespace: "default" },
+          spec: { containers: [{ name: "worker" }, { name: "sidecar" }], initContainers: [{ name: "setup" }] },
+        },
+      ],
+    });
+    const readLogs = vi.fn().mockResolvedValue("line");
+    const result = await runAiChat(
+      {
+        ...request,
+        provider: provider as AiChatRequest["provider"],
+        model: provider === "claude" ? "sonnet" : provider === "pi" ? "example/model" : "example",
+      },
+      () => ({ read, readLogs }),
+    );
+    expect(read.mock.calls[0][0]).toMatchObject({ labelSelector: "app=web", namespace: "default" });
+    expect(prompts[1]).toContain('"containerNames":["worker","sidecar","setup"]');
+    expect(readLogs.mock.calls.map(([{ query }]) => [query.container, query.previous])).toEqual([
+      ["worker", undefined],
+      ["worker", true],
+      ["sidecar", undefined],
+    ]);
+    expect(result.reads?.length).toBe(4);
+  });
+
+  it("binds opaque continuation handles to filters and preserves refs across pages", async () => {
+    const pods = { method: "pods", namespace: "default", fieldSelector: "status.phase=Running" };
+    const { prompts } = mockTurns([
+      { tool: pods, text: "" },
+      {
+        tool: [
+          { ...pods, page: "page-1", namespace: "other" },
+          { ...pods, page: "page-1" },
+        ],
+        text: "",
+      },
+      { tool: { method: "logs", ref: "pod-201" }, text: "" },
+      { tool: null, text: "Inspected default/example-200" },
+    ]);
+    const pod = (i: number) => ({ metadata: { name: `example-${i}`, namespace: "default" } });
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({
+        metadata: { continue: "opaque-native-token" },
+        items: Array.from({ length: 200 }, (_, i) => pod(i)),
+      })
+      .mockResolvedValueOnce({ items: [pod(200)] });
+    const readLogs = vi.fn().mockResolvedValue("ok");
+    const response = await runAiChat(request, () => ({ read, readLogs }));
+    expect(response.references).toEqual([{ apiVersion: "v1", kind: "Pod", namespace: "default", name: "example-200" }]);
+    expect(prompts[1]).toContain('"nextPage":"page-1"');
+    expect(prompts[2]).toContain("INVALID_PAGE");
+    expect(prompts.join("")).not.toContain("opaque-native-token");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1][0]).toMatchObject({ fieldSelector: pods.fieldSelector, continue: "opaque-native-token" });
+    expect(readLogs.mock.calls[0][0].path).toBe("/api/v1/namespaces/default/pods/example-200/log");
+  });
+
+  it("distinguishes namespace denial, stale names and invalid container choices without returning response bodies", async () => {
+    const { prompts } = mockTurns([
+      { tool: { method: "pods" }, text: "" },
+      { tool: { method: "pods", name: "missing", namespace: "default" }, text: "" },
+      { tool: logTool, text: "" },
+      { tool: { ...logTool, container: "worker" }, text: "" },
+      { tool: null, text: "Done" },
+    ]);
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce({ code: 403, message: "private-detail" })
+      .mockRejectedValueOnce({ error: { code: 404, message: "private-detail" } });
+    const readLogs = vi
+      .fn()
+      .mockRejectedValueOnce({ code: 400, message: "private-detail" })
+      .mockResolvedValueOnce("recovered");
+    await runAiChat(request, () => ({ read, readLogs }));
+    expect(prompts[1]).toContain("FORBIDDEN:");
+    expect(prompts[2]).toContain("NOT_FOUND:");
+    expect(prompts[3]).toContain("LOG_BAD_REQUEST:");
+    expect(prompts[4]).toContain("recovered");
+    expect(prompts.join("")).not.toContain("private-detail");
   });
 });

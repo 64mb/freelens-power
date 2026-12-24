@@ -368,7 +368,19 @@ describe("Pi read-only CLI", () => {
     };
     const settled = { type: "agent_settled", aborted: false };
     const lines = (...values: unknown[]) => values.map((value) => JSON.stringify(value)).join("\n");
-    expect(parsePiAiOutput(lines(assistant, start, end, settled))).toEqual(response);
+    const pending = { type: "message_update", assistantMessageEvent: { type: "toolcall_start", contentIndex: 0 } };
+    expect(parsePiAiOutput(lines(pending, assistant, start, end, settled))).toEqual(response);
+    expect(() =>
+      parsePiAiOutput(
+        lines(
+          { ...pending, assistantMessageEvent: { type: "toolcall_start", toolName: "bash" } },
+          assistant,
+          start,
+          end,
+          settled,
+        ),
+      ),
+    ).toThrow();
     for (const output of [
       lines(end, settled),
       lines(start, end, settled),
@@ -502,6 +514,20 @@ describe("Pi read-only CLI", () => {
     expect(environment.NODE_USE_SYSTEM_CA).toBe("1");
     expect(environment).not.toHaveProperty("NODE_OPTIONS");
     expect(environment).not.toHaveProperty("NODE_PATH");
+  });
+
+  it("discards interrupted response calls before a successful text retry", () => {
+    const interrupted = [
+      { type: "message_update", assistantMessageEvent: { type: "toolcall_start", toolName: "freelens_response" } },
+      { type: "message_update", assistantMessageEvent: { type: "error" } },
+      { type: "message_start", message: { role: "assistant" } },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join("\n");
+    expect(parsePiAiOutput(`${interrupted}\n${events('{"tool":null,"text":"Recovered"}')}`)).toEqual({
+      tool: null,
+      text: "Recovered",
+    });
   });
 
   it("rejects native tool calls and provider errors", () => {

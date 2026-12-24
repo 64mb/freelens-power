@@ -39,7 +39,74 @@ describe("AI read boundary", () => {
     expect(() => aiReadQuery({ method: "pods", name: "--raw=/" })).toThrow();
     expect(() => aiReadQuery({ method: "pods", name: "example-pod" })).toThrow("namespace");
     expect(() => aiReadQuery({ method: "nodes", namespace: "default" })).toThrow();
-    expect(() => aiReadQuery({ method: "logs", name: "example" })).toThrow("withheld");
+    expect(() => aiReadQuery({ method: "logs", name: "example" })).toThrow("INVALID_QUERY");
+  });
+
+  it("keeps pod reads pinned to the core API and respects discovered read verbs", () => {
+    const metrics = {
+      apiVersion: "metrics.k8s.io/v1beta1",
+      kind: "PodMetrics",
+      resource: "pods",
+      namespaced: true,
+      verbs: ["list" as const],
+    };
+    const core = { ...metrics, apiVersion: "v1", kind: "Pod" };
+    expect(aiReadQuery({ method: "pods" }, [metrics])).toMatchObject({ kind: "Pod", apiVersion: "v1" });
+    expect(aiReadQuery({ method: "resources", resource: "pods.metrics.k8s.io" }, [metrics])).toMatchObject({
+      kind: "PodMetrics",
+    });
+    expect(() => aiReadQuery({ method: "pods", namespace: "default", name: "example" }, [metrics, core])).toThrow(
+      "UNSUPPORTED_RESOURCE",
+    );
+    expect(() =>
+      aiReadQuery({ method: "pods", apiVersion: metrics.apiVersion, kind: metrics.kind }, [metrics]),
+    ).toThrow("UNSUPPORTED_RESOURCE");
+    expect(() => aiReadQuery({ method: "resources", resource: "pods/exec", apiVersion: "v1", kind: "Pod" })).toThrow(
+      "UNSUPPORTED_RESOURCE",
+    );
+  });
+
+  it("limits selectors to list query parameters on supported paths", () => {
+    const labelSelector = "kubernetes.io/service-name=web";
+    const query = aiReadQuery({ method: "resources", resource: "endpointslices", namespace: "default", labelSelector });
+    expect(aiReadPath(query)).toBe("/apis/discovery.k8s.io/v1/namespaces/default/endpointslices");
+    expect(query.labelSelector).toBe(labelSelector);
+    for (const fieldSelector of ["", "metadata.name=web&watch=true", "a".repeat(513)]) {
+      expect(() => aiReadQuery({ method: "pods", fieldSelector })).toThrow("INVALID_QUERY");
+    }
+    expect(() => aiReadQuery({ method: "pods", namespace: "default", name: "web", labelSelector })).toThrow(
+      "INVALID_QUERY",
+    );
+  });
+
+  it("keeps failed init container evidence when verbose metadata crowds out pod details", () => {
+    const summary = summarizeAiResource(
+      {
+        kind: "Pod",
+        metadata: { name: "web", namespace: "default", annotations: { verbose: "x".repeat(1500) } },
+        spec: { initContainers: [{ name: "setup" }], containers: [{ name: "web" }] },
+        status: {
+          initContainerStatuses: [
+            {
+              name: "setup",
+              restartCount: 2,
+              state: { waiting: { reason: "CrashLoopBackOff" } },
+              lastState: { terminated: { exitCode: 42, reason: "Error" } },
+            },
+          ],
+        },
+      },
+      undefined,
+      300,
+    );
+    expect(summary).toMatchObject({
+      truncated: true,
+      name: "web",
+      containerNames: ["web", "setup"],
+      containers: [
+        { type: "init", name: "setup", reason: "CrashLoopBackOff", lastTermination: { exitCode: 42, reason: "Error" } },
+      ],
+    });
   });
 
   it("preserves ordinary environment values and arbitrary resource content", () => {

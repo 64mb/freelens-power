@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { observable, runInAction } from "mobx";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockTooltip, tooltipTarget, tooltipText } from "./native-tooltip.test-utils";
 
+const context = observable.box("sample-context");
 const state = vi.hoisted(() => ({
   cluster: "sample-cluster",
   diagnosticsVisible: true,
@@ -17,7 +19,7 @@ vi.mock("@freelensapp/extensions", () => ({
   Renderer: {
     Catalog: {
       activeCluster: {
-        get: () => ({ metadata: { uid: state.cluster }, spec: { kubeconfigContext: "sample-context" } }),
+        get: () => ({ metadata: { uid: state.cluster }, spec: { kubeconfigContext: context.get() } }),
       },
     },
     Navigation: { showDetails: state.navigate, navigate: state.navigatePage },
@@ -100,7 +102,9 @@ import { formatDateTime } from "../common/date-time";
 import { ClusterDiagnosticsOverview, consumerStatus, DiagnosticsPage } from "./diagnostics";
 import {
   clearDiagnosticsStates,
+  focusDiagnosticsAttention,
   focusDiagnosticsNamespace,
+  focusDiagnosticsTimeline,
   readDiagnosticsState,
   saveDiagnosticsState,
 } from "./diagnostics-state";
@@ -148,6 +152,7 @@ afterEach(() => {
 });
 beforeEach(() => {
   clearDiagnosticsStates();
+  runInAction(() => context.set("sample-context"));
   state.cluster = "sample-cluster";
   state.diagnosticsVisible = true;
   state.get.mockReset().mockResolvedValue(snapshot());
@@ -473,6 +478,72 @@ describe("resource diagnostics views", () => {
     expect(podRow.textContent).toContain("0.050 cores");
     expect(podRow.textContent).toContain("50% of requests");
     expect(view.getByRole("option", { name: "Memory requests" })).toBeTruthy();
+  });
+  it("clears the previous context immediately when the cluster ID stays the same", async () => {
+    const view = render(<DiagnosticsPage />);
+    await waitFor(() => expect(tooltipTarget("Open Deployment sample / app", view.container)).toBeTruthy());
+    state.get.mockResolvedValue({ ...snapshot(), pods: [], owners: [], events: [] });
+    act(() => runInAction(() => context.set("other-context")));
+    expect(tooltipTarget("Open Deployment sample / app", view.container)).toBeFalsy();
+    expect(state.get).toHaveBeenCalledTimes(2);
+    await view.findByText("No consumers available");
+    fireEvent.click(view.getByRole("button", { name: /Timeline/ }));
+    expect(view.queryByRole("option", { name: /Deployment.*app/ })).toBeNull();
+  });
+  it("resets saved filters and pod scope on a context switch under the same cluster ID", async () => {
+    focusDiagnosticsNamespace("sample-cluster", "sample", { kind: "Pod", name: "worker", uid: "pod-a" });
+    const view = render(<DiagnosticsPage />);
+    await view.findByText("app");
+    expect(view.getByLabelText("Clear resource scope")).toBeTruthy();
+    fireEvent.change(view.getByLabelText("Filter consumers"), { target: { value: "worker" } });
+    act(() => runInAction(() => context.set("other-context")));
+    await view.findByText("app");
+    expect((view.getByLabelText("Filter consumers") as HTMLInputElement).value).toBe("");
+    expect(view.queryByLabelText("Clear resource scope")).toBeNull();
+    expect(readDiagnosticsState("sample-cluster")).toEqual(readDiagnosticsState(""));
+  });
+  it("loads a new context without waiting for a stalled snapshot and ignores its late result", async () => {
+    let finish!: (data: ReturnType<typeof snapshot>) => void;
+    state.get.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    state.get.mockResolvedValue({ ...snapshot(), pods: [], owners: [], events: [] });
+    const view = render(<DiagnosticsPage />);
+    act(() => runInAction(() => context.set("other-context")));
+    expect(state.get).toHaveBeenCalledTimes(2);
+    await view.findByText("No consumers available");
+    await act(async () => finish(snapshot()));
+    expect(view.getByText("No consumers available")).toBeTruthy();
+  });
+
+  it("does not restore a saved pod selection after changing context while diagnostics was closed", async () => {
+    focusDiagnosticsNamespace("sample-cluster", "sample", { kind: "Pod", name: "worker", uid: "pod-a" });
+    const first = render(<DiagnosticsPage />);
+    await first.findByText("app");
+    expect(first.getByLabelText("Clear resource scope")).toBeTruthy();
+    first.unmount();
+    act(() => runInAction(() => context.set("other-context")));
+    const next = render(<DiagnosticsPage />);
+    await next.findByText("app");
+    expect(next.queryByLabelText("Clear resource scope")).toBeNull();
+  });
+
+  it.each(["namespace", "attention", "timeline"])("isolates %s navigation after a context change", (target) => {
+    const id = "sample-cluster";
+    saveDiagnosticsState(
+      id,
+      { ...readDiagnosticsState(id), pendingUid: "stale", notReadyUid: "stale", expanded: ["old"] },
+      "before",
+    );
+    if (target === "namespace") focusDiagnosticsNamespace(id, "sample", undefined, "after");
+    else if (target === "attention") focusDiagnosticsAttention(id, "after");
+    else focusDiagnosticsTimeline(id, "after");
+    expect(readDiagnosticsState(id)).toMatchObject({ pendingUid: "", expanded: [] });
+    expect(readDiagnosticsState(id).notReadyUid).toBeUndefined();
+    expect(readDiagnosticsState(id, "after").tab).toBe(target === "timeline" ? "Timeline" : "Consumers");
+    expect(readDiagnosticsState(id, "before")).toEqual(readDiagnosticsState(""));
   });
   it("retains exact removed pod identities for a workload during the open view", async () => {
     const view = render(<DiagnosticsPage />);

@@ -17,6 +17,7 @@ const directActions = [
   '[data-testid^="menu-action-delete-with-finalizers-for-"]',
   '.MenuActions [data-testid="menu-action-remove"]',
 ].join(",");
+const menuItems = '.MenuActions .MenuItem, [data-testid^="menu-actions-for-kube-object-menu-"] .MenuItem';
 const menuActions = new Set([
   "edit",
   "delete",
@@ -61,8 +62,7 @@ export function startReadOnlyMode(): () => void {
     )
       return false;
     if (element.matches(directActions)) return true;
-    if (!element.matches('.MenuActions .MenuItem, [data-testid^="menu-actions-for-kube-object-menu-"] .MenuItem'))
-      return false;
+    if (!element.matches(menuItems)) return false;
     const label = (element.querySelector(".title") ?? element).cloneNode(true) as HTMLElement;
     for (const icon of label.querySelectorAll(".Icon, [data-power-catalog-menu-icon]")) icon.remove();
     const title = label.textContent?.trim().toLowerCase();
@@ -80,7 +80,7 @@ export function startReadOnlyMode(): () => void {
         hidden.delete(element);
       }
     }
-    for (const element of document.querySelectorAll<HTMLElement>(`${directActions}, .MenuActions .MenuItem`)) {
+    for (const element of document.querySelectorAll<HTMLElement>(`${directActions}, ${menuItems}`)) {
       if (isMutation(element)) {
         element.setAttribute(marker, "");
         hidden.add(element);
@@ -111,7 +111,7 @@ export function startReadOnlyMode(): () => void {
         subtree: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ["class", "data-testid", "title"],
+        attributeFilter: ["class", "data-testid", "title", "data-icon-name"],
       });
     },
     { fireImmediately: true },

@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   AI_API_KEY_SET_CHANNEL,
@@ -156,7 +159,7 @@ describe("AI IPC native logs compatibility", () => {
           context: { clusterId: "example-cluster" },
         },
       );
-      expect(mocks.getClusterById).toHaveBeenCalledExactlyOnceWith("example-cluster");
+      expect(mocks.getClusterById).toHaveBeenCalledWith("example-cluster");
       expect(mocks.factory).toHaveBeenCalledExactlyOnceWith("example-cluster");
       expect(mocks.getResponse).toHaveBeenCalledExactlyOnceWith(
         query.path,
@@ -241,7 +244,7 @@ describe("AI IPC native logs compatibility", () => {
       expect(mocks.factory).toHaveBeenCalledExactlyOnceWith("example-cluster");
       expect(mocks.get).toHaveBeenCalledExactlyOnceWith(
         "/apis/example.com/v1/namespaces/default/widgetrecords",
-        undefined,
+        { query: { limit: 200 } },
         { signal: expect.any(AbortSignal) },
       );
     } finally {
@@ -368,9 +371,13 @@ it("routes progress only to the active originating frame and forwards read cance
       { apiVersion: "v1", kind: "Pod", resource: "pods", namespace: "default" },
       readController.signal,
     );
-    expect(mocks.get).toHaveBeenCalledWith("/api/v1/namespaces/default/pods", undefined, {
-      signal: readController.signal,
-    });
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/api/v1/namespaces/default/pods",
+      { query: { limit: 200 } },
+      {
+        signal: readController.signal,
+      },
+    );
     progress({ phase: "model", elapsedMs: 0, round: 0 });
     return new Promise((resolve) => {
       finish = resolve;
@@ -508,6 +515,163 @@ it("aborts the AI request visibly when its originating event queue cannot accept
         },
       ),
     ).rejects.toThrow("FREELENS_AI_");
+  } finally {
+    stop();
+  }
+});
+
+it("rejects malformed calls without leaving an occupied slot and drops reads across changed contexts", async () => {
+  vi.clearAllMocks();
+  mocks.preferences.enabled = true;
+  const cluster = { id: "example-cluster", contextName: "before", kubeConfigPath: import.meta.filename };
+  mocks.getClusterById.mockReturnValue(cluster);
+  mocks.get.mockImplementationOnce(async () => {
+    cluster.contextName = "after";
+    return { items: [] };
+  });
+  mocks.runAiChat.mockImplementationOnce(async (_request, resolve) => {
+    const connection = resolve(cluster.id);
+    await expect(connection.read({ kind: "Pod", resource: "pods", apiVersion: "v1" })).rejects.toThrow(
+      "CONTEXT_CHANGED",
+    );
+    cluster.contextName = "before";
+    await expect(
+      connection.readLogs({ path: "/api/v1/namespaces/default/pods/example/log", query: {} }),
+    ).rejects.toThrow("CONTEXT_CHANGED");
+    await expect(connection.discover()).rejects.toThrow("CONTEXT_CHANGED");
+    return { text: "Changed" };
+  });
+  const stop = startAiIpc();
+  try {
+    const chat = mocks.handle.mock.calls.find(([channel]) => channel === AI_CHAT_CHANNEL)![1];
+    const event = {
+      sender: Object.assign(new EventEmitter(), { id: 177 }),
+      senderFrame: { url: "https://example-cluster.renderer.freelens.app/" },
+    };
+    await expect(chat(event, null)).rejects.toThrow("Invalid AI request");
+    await expect(chat(event, { messages: [], context: { clusterId: cluster.id } })).resolves.toEqual({
+      text: "Changed",
+    });
+    expect(mocks.get).toHaveBeenCalledOnce();
+    expect(mocks.getResponse).not.toHaveBeenCalled();
+  } finally {
+    mocks.getClusterById.mockReturnValue({ id: cluster.id });
+    stop();
+  }
+});
+
+it.each(["replace", "edit", "remove"])("rejects log reads after a kubeconfig %s at the same path", async (change) => {
+  vi.clearAllMocks();
+  mocks.preferences.enabled = true;
+  const directory = mkdtempSync(join(tmpdir(), "ai-config-"));
+  const kubeConfigPath = join(directory, "config");
+  const cluster = { id: "example-cluster", contextName: "example", kubeConfigPath };
+  mocks.getClusterById.mockReturnValue(cluster);
+  mocks.runAiChat.mockImplementationOnce(async (_request, resolve) => {
+    const connection = resolve(cluster.id);
+    await connection.read({ kind: "Pod", resource: "pods", apiVersion: "v1" });
+    if (change === "replace") {
+      const replacement = join(directory, "replacement");
+      writeFileSync(replacement, "cluster-b");
+      renameSync(replacement, kubeConfigPath);
+    } else if (change === "edit") writeFileSync(kubeConfigPath, "another-cluster");
+    else rmSync(kubeConfigPath);
+    await expect(
+      connection.readLogs({ path: "/api/v1/namespaces/default/pods/example/log", query: { previous: true } }),
+    ).rejects.toThrow("CONTEXT_CHANGED");
+    return { text: "Changed" };
+  });
+  const stop = startAiIpc();
+  try {
+    writeFileSync(kubeConfigPath, "cluster-a");
+    const chat = mocks.handle.mock.calls.find(([channel]) => channel === AI_CHAT_CHANNEL)![1];
+    await chat(
+      {
+        sender: Object.assign(new EventEmitter(), { id: 178 }),
+        senderFrame: { url: "https://example-cluster.renderer.freelens.app/" },
+      },
+      { messages: [], context: { clusterId: cluster.id } },
+    );
+    expect(mocks.get).toHaveBeenCalledOnce();
+    expect(mocks.getResponse).not.toHaveBeenCalled();
+  } finally {
+    mocks.getClusterById.mockReturnValue({ id: cluster.id });
+    stop();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("binds reads to the originating cluster frame and forwards workspace without system overrides", async () => {
+  vi.clearAllMocks();
+  mocks.preferences.enabled = true;
+  mocks.runAiChat.mockResolvedValue({ text: "Done" });
+  const stop = startAiIpc();
+  try {
+    const chat = mocks.handle.mock.calls.find(([channel]) => channel === AI_CHAT_CHANNEL)![1];
+    const event = {
+      sender: Object.assign(new EventEmitter(), { id: 175 }),
+      senderFrame: { url: "https://example-cluster.renderer.freelens.app/power-logs" },
+    };
+    const request = {
+      messages: [],
+      context: { clusterId: "example-cluster" },
+      workspace: "power-logs",
+      systemPrompt: "untrusted override",
+    };
+    await expect(chat(event, { ...request, context: { clusterId: "other" } })).rejects.toThrow("mismatch");
+    expect(mocks.runAiChat).not.toHaveBeenCalled();
+    await chat(event, request);
+    const forwarded = mocks.runAiChat.mock.calls[0][0];
+    expect(forwarded.workspace).toBe("power-logs");
+    expect(forwarded.systemPrompt).not.toContain("untrusted override");
+  } finally {
+    stop();
+  }
+});
+
+it("passes selectors as list parameters and cancels rejected log bodies", async () => {
+  vi.clearAllMocks();
+  mocks.preferences.enabled = true;
+  const cancel = vi.fn().mockResolvedValue(undefined);
+  mocks.getResponse.mockResolvedValueOnce({ ok: false, status: 403, body: { cancel } });
+  mocks.runAiChat.mockImplementationOnce(async (_request, resolve) => {
+    const connection = resolve("example-cluster");
+    await connection.read({
+      kind: "Event",
+      apiVersion: "v1",
+      resource: "events",
+      namespace: "default",
+      fieldSelector: "involvedObject.name=web",
+      continue: "cursor",
+    });
+    mocks.get.mockResolvedValueOnce(null).mockResolvedValueOnce({});
+    const pods = { kind: "Pod", apiVersion: "v1", resource: "pods", namespace: "default" };
+    await expect(connection.read({ ...pods, name: "example" })).rejects.toThrow("Invalid Kubernetes response");
+    await expect(connection.read(pods)).rejects.toThrow("Invalid Kubernetes response");
+    await expect(
+      connection.readLogs({
+        path: "/api/v1/namespaces/default/pods/web/log",
+        query: { container: "worker", previous: true },
+      }),
+    ).rejects.toThrow("FORBIDDEN");
+    return { text: "Done" };
+  });
+  const stop = startAiIpc();
+  try {
+    const chat = mocks.handle.mock.calls.find(([channel]) => channel === AI_CHAT_CHANNEL)![1];
+    await chat(
+      {
+        sender: Object.assign(new EventEmitter(), { id: 176 }),
+        senderFrame: { url: "https://renderer.freelens.app/" },
+      },
+      { messages: [], context: { clusterId: "example-cluster" } },
+    );
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/api/v1/namespaces/default/events",
+      { query: { limit: 200, fieldSelector: "involvedObject.name=web", continue: "cursor" } },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(cancel).toHaveBeenCalledOnce();
   } finally {
     stop();
   }

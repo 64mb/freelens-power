@@ -66,7 +66,9 @@ export function startMonitoringHistory(_extension: Main.LensExtension): () => vo
     if (!request || !["status", "clear", "query", "append"].includes(request.operation))
       throw new Error("Invalid history operation");
     if (request.operation === "clear") {
-      await open()?.call("clear");
+      const db = open();
+      if (!db) throw new Error(error);
+      await db.call("clear");
       return true;
     }
     if (request.operation === "status") {
@@ -75,6 +77,7 @@ export function startMonitoringHistory(_extension: Main.LensExtension): () => vo
       if (db) {
         try {
           stats = (await db.call("status")) as typeof stats;
+          error = undefined;
         } catch {
           error = "Local SQLite history is unavailable in this Freelens runtime";
         }

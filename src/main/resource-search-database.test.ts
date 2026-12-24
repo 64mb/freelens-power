@@ -72,6 +72,11 @@ it("pages through all ranked matches beyond the maximum query batch", () => {
     expect(second.documents).toHaveLength(105);
     expect(second.total).toBe(1105);
     expect(second.hasMore).toBe(false);
+    expect(db.query(partition.clusterId, partition.contextId, "", 1000, { offset: 1105 })).toEqual({
+      documents: [],
+      total: 1105,
+      hasMore: false,
+    });
     expect(new Set([...first.documents, ...second.documents].map((item) => item.path)).size).toBe(1105);
   } finally {
     db.close();

@@ -241,7 +241,8 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
   const owners = new Map<WebContents, Owner>();
   const icons = new Map<string, DashboardSiteIcon>();
   setDashboardAiReader((sender) => {
-    if (!dashboardUrl(sender.getURL()) || sender.isDestroyed()) return;
+    const onDashboard = () => !sender.isDestroyed() && dashboardUrl(sender.getURL());
+    if (!onDashboard()) return;
     const cards = sanitizeDashboardCards(
       DashboardPreferencesStore.getInstanceOrCreate<DashboardPreferencesStore>().cards,
     );
@@ -249,6 +250,7 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
       widgets: dashboardAiWidgets(cards),
       read: async (alias, signal) => {
         signal?.throwIfAborted();
+        if (!onDashboard()) throw new Error("Widget is unavailable");
         const index = /^widget-[1-9][0-9]*$/.test(alias) ? Number(alias.slice(7)) - 1 : -1;
         const snapshot = cards.slice(0, 100)[index];
         if (!snapshot) throw new Error("Widget is unavailable");
@@ -286,7 +288,7 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
           (card.floating
             ? card.floating.isDestroyed() || card.floatingPreparation?.isPreparing()
             : card.failed || card.loading) ||
-          !dashboardUrl(sender.getURL()) ||
+          !onDashboard() ||
           card.view.webContents.isDestroyed()
         )
           throw new Error("Widget is unavailable");
@@ -308,6 +310,7 @@ export function startDashboardViews(onIconsChanged: (icons: DashboardSiteIcon[])
         if (!latest || latest.url !== snapshot.url || latest.selector !== snapshot.selector)
           throw new Error("Widget changed during read");
         if (
+          !onDashboard() ||
           owners.get(sender) !== owner ||
           owner?.cards.get(id) !== card ||
           card.url !== configured.url ||

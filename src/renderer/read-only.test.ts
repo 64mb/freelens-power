@@ -82,6 +82,29 @@ describe("read-only interface", () => {
     expect(document.querySelector('style[data-freelens-power="read-only"]')).toBeNull();
   });
 
+  it("hides mutations in resource menus without the host menu class and tracks reused icons", async () => {
+    runInAction(() => {
+      preferences.enabled = true;
+    });
+    dispose = startReadOnlyMode();
+    const menu = document.createElement("ul");
+    menu.dataset.testid = "menu-actions-for-kube-object-menu-example";
+    menu.innerHTML = '<li class="MenuItem" id="restart">Restart</li><li class="MenuItem" id="action"><i></i></li>';
+    document.body.append(menu);
+    await Promise.resolve();
+    expect(hidden("restart")).toBe(true);
+    expect(hidden("action")).toBe(false);
+    const icon = menu.querySelector("i")!;
+    icon.dataset.iconName = "delete";
+    await Promise.resolve();
+    expect(hidden("action")).toBe(true);
+    icon.dataset.iconName = "info";
+    await Promise.resolve();
+    expect(hidden("action")).toBe(false);
+    dispose();
+    expect(hidden("restart")).toBe(false);
+  });
+
   it("allows opening cluster import with the pointer and keyboard while read-only mode is enabled", () => {
     runInAction(() => {
       preferences.enabled = true;

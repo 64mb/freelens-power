@@ -3,6 +3,7 @@ import { Main } from "@freelensapp/extensions";
 import WebSocket from "ws";
 import { CODEX_API_MODELS, CODEX_API_REASONING_EFFORTS } from "../common/ai-models";
 import { readAiApiKey } from "./ai-api-key";
+import { readToolSchema, validReadTool } from "./ai-read-tools";
 
 import type { AiFailureCode } from "../common/ai";
 
@@ -203,19 +204,7 @@ function invalid(): never {
 function parseReadArguments(value: unknown): unknown {
   if (typeof value !== "string" || Buffer.byteLength(value) > maximumArgumentsBytes) return invalid();
   const read = JSON.parse(value);
-  const fields = ["method", "resource", "namespace", "name", "ref", "apiVersion", "kind"];
-  if (
-    !read ||
-    typeof read !== "object" ||
-    Array.isArray(read) ||
-    Object.keys(read).length !== fields.length ||
-    !["pods", "nodes", "resources", "logs", "dashboard"].includes(read.method) ||
-    !fields.every(
-      (field) =>
-        Object.hasOwn(read, field) && (field === "method" || read[field] === null || typeof read[field] === "string"),
-    )
-  )
-    return invalid();
+  if (!validReadTool(read) || !readToolSchema.required.every((key) => Object.hasOwn(read, key))) return invalid();
   return read;
 }
 
@@ -466,6 +455,16 @@ function socketResponse(socket: WebSocket, body: Record<string, unknown>): Respo
           const framedBytes = raw.length + 8;
           if (raw.length > maximumEventBytes || framedBytes > (controller.desiredSize ?? 0)) {
             finish("limit");
+            return;
+          }
+          // keep each WebSocket frame a single SSE event even for formatted JSON
+          if (raw.includes(10) || raw.includes(13)) {
+            try {
+              const json = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+              controller.enqueue(Buffer.from(`data: ${JSON.stringify(JSON.parse(json))}\n\n`));
+            } catch {
+              finish("invalid");
+            }
             return;
           }
           controller.enqueue(Buffer.concat([Buffer.from("data: "), raw, Buffer.from("\n\n")]));

@@ -25,11 +25,11 @@ export function validAiResourceReference(value: unknown): value is AiResourceRef
   );
 }
 
-export function normalizeAiReferences(value: unknown): AiResourceReference[] {
+export function normalizeAiReferences(value: unknown, limit = 200): AiResourceReference[] {
   if (!Array.isArray(value)) return [];
   const references: AiResourceReference[] = [];
   const seen = new Set<string>();
-  for (const item of value.slice(0, 200)) {
+  for (const item of value.slice(0, limit)) {
     if (!validAiResourceReference(item)) continue;
     const reference: AiResourceReference = {
       apiVersion: item.apiVersion,
@@ -44,15 +44,14 @@ export function normalizeAiReferences(value: unknown): AiResourceReference[] {
   return references;
 }
 
-export function referencedAiResources(text: string, value: unknown): AiResourceReference[] {
-  const candidates = normalizeAiReferences(value);
+export function referencedAiResources(text: string, value: unknown, limit = 200): AiResourceReference[] {
   const tokens = new Set((text.match(/[A-Za-z0-9][A-Za-z0-9.-]*/g) ?? []).map((token) => token.replace(/\.+$/, "")));
+  const candidates = normalizeAiReferences(value, limit).filter((reference) => tokens.has(reference.name));
   const qualifiedTokens = new Set(
     (text.match(/[A-Za-z0-9][A-Za-z0-9./-]*/g) ?? []).map((token) => token.replace(/\.+$/, "")),
   );
   return candidates
     .filter((reference) => {
-      if (!tokens.has(reference.name)) return false;
       const matches = candidates.filter((item) => item.name === reference.name);
       if (matches.length === 1) {
         const qualifiedMentions = [...qualifiedTokens].filter((token) => token.endsWith(`/${reference.name}`));

@@ -1,12 +1,17 @@
 import { redactKubernetesPayload } from "../common/ai-resource-payload";
+import { AiReadError } from "./ai-read-errors";
 
 import type { AiLogQuery } from "./ai-logs";
+
 export interface AiReadQuery {
   resource?: string;
   apiVersion: string;
   kind: string;
   namespace?: string;
   name?: string;
+  labelSelector?: string;
+  fieldSelector?: string;
+  continue?: string;
 }
 
 export interface AiClusterConnection {
@@ -23,7 +28,7 @@ export interface AiDiscoveredResource {
   verbs: ("get" | "list")[];
 }
 
-export class AiUnsupportedResourceError extends Error {
+export class AiUnsupportedResourceError extends AiReadError {
   constructor() {
     super("UNSUPPORTED_RESOURCE");
   }
@@ -35,6 +40,11 @@ export interface AiReadRequest {
   method: "pods" | "nodes" | "resources" | "logs" | "dashboard";
   resource?: string;
   ref?: string | null;
+  container?: string | null;
+  previous?: boolean | null;
+  labelSelector?: string | null;
+  fieldSelector?: string | null;
+  page?: string | null;
   namespace?: string;
   name?: string;
 }
@@ -46,6 +56,14 @@ const resources: Record<string, { apiVersion: string; kind: string; namespaced: 
   statefulsets: { apiVersion: "apps/v1", kind: "StatefulSet", namespaced: true },
   daemonsets: { apiVersion: "apps/v1", kind: "DaemonSet", namespaced: true },
   replicasets: { apiVersion: "apps/v1", kind: "ReplicaSet", namespaced: true },
+  endpointslices: { apiVersion: "discovery.k8s.io/v1", kind: "EndpointSlice", namespaced: true },
+  endpoints: { apiVersion: "v1", kind: "Endpoints", namespaced: true },
+  horizontalpodautoscalers: { apiVersion: "autoscaling/v2", kind: "HorizontalPodAutoscaler", namespaced: true },
+  poddisruptionbudgets: { apiVersion: "policy/v1", kind: "PodDisruptionBudget", namespaced: true },
+  networkpolicies: { apiVersion: "networking.k8s.io/v1", kind: "NetworkPolicy", namespaced: true },
+  resourcequotas: { apiVersion: "v1", kind: "ResourceQuota", namespaced: true },
+  limitranges: { apiVersion: "v1", kind: "LimitRange", namespaced: true },
+  storageclasses: { apiVersion: "storage.k8s.io/v1", kind: "StorageClass", namespaced: false },
   services: { apiVersion: "v1", kind: "Service", namespaced: true },
   namespaces: { apiVersion: "v1", kind: "Namespace", namespaced: false },
   jobs: { apiVersion: "batch/v1", kind: "Job", namespaced: true },
@@ -68,7 +86,7 @@ const resources: Record<string, { apiVersion: string; kind: string; namespaced: 
 
 function identifier(value: unknown): string {
   if (typeof value !== "string" || !/^[a-z0-9][a-z0-9.-]{0,252}$/.test(value)) {
-    throw new Error("Invalid Kubernetes resource identifier");
+    throw new AiReadError("INVALID_QUERY");
   }
   return value;
 }
@@ -76,41 +94,57 @@ function identifier(value: unknown): string {
 export function aiReadQuery(request: AiReadRequest, catalog: AiDiscoveredResource[] = []): AiReadQuery {
   if (!request || !["pods", "nodes", "resources", "logs"].includes(request.method))
     throw new Error("Unsupported read method");
-  if (request.method === "logs")
-    throw new Error("Raw logs are withheld because runtime environment values cannot be reliably removed");
+  if (request.method === "logs") throw new AiReadError("INVALID_QUERY");
   const resource = request.method === "resources" ? request.resource : request.method;
   const known =
     resource && Object.hasOwn(resources, resource)
       ? resources[resource]
       : Object.values(resources).find((item) => request.apiVersion === item.apiVersion && request.kind === item.kind);
-  const definition =
-    catalog.find((item) =>
-      request.apiVersion && request.kind
-        ? item.apiVersion === request.apiVersion && item.kind === request.kind
-        : resource === item.resource || resource === `${item.resource}.${item.apiVersion.split("/")[0]}`,
-    ) || known;
+  // default to core [pods] and [nodes] even if discovery also returned metrics with the same plural
+  const discovered = catalog.find((item) => {
+    if (known && (request.method !== "resources" || !request.apiVersion))
+      return item.apiVersion === known.apiVersion && item.kind === known.kind;
+    if (request.apiVersion && item.apiVersion !== request.apiVersion) return false;
+    if (request.kind && item.kind !== request.kind) return false;
+    if (!resource) return Boolean(request.apiVersion && request.kind);
+    return resource === item.resource || resource === `${item.resource}.${item.apiVersion.split("/")[0]}`;
+  });
+  const definition = discovered ?? known;
   if (
     !definition ||
     (request.apiVersion && request.apiVersion !== definition.apiVersion) ||
     (request.kind && request.kind !== definition.kind)
   )
     throw new AiUnsupportedResourceError();
-  if ("verbs" in definition && !(definition.verbs as string[]).includes(request.name ? "get" : "list"))
-    throw new AiUnsupportedResourceError();
+  if (discovered && !discovered.verbs.includes(request.name ? "get" : "list")) throw new AiUnsupportedResourceError();
   const query: AiReadQuery = { apiVersion: definition.apiVersion, kind: definition.kind };
   query.resource =
-    "resource" in definition
-      ? (definition.resource as string)
-      : Object.entries(resources)
-          .find(([, item]) => item === definition)?.[0]
-          .split(".")[0];
+    discovered?.resource ??
+    Object.entries(resources)
+      .find(([, item]) => item === definition)?.[0]
+      .split(".")[0];
+  if (resource && resource !== query.resource && resource !== `${query.resource}.${query.apiVersion.split("/")[0]}`)
+    throw new AiUnsupportedResourceError();
   if (request.name) query.name = identifier(request.name);
   if (request.namespace) {
-    if (!definition.namespaced) throw new Error("This resource does not have a namespace");
+    if (!definition.namespaced) throw new AiReadError("INVALID_QUERY");
     query.namespace = identifier(request.namespace);
   }
-  if (query.name && definition.namespaced && !query.namespace)
-    throw new Error("A namespace is required to read a named resource");
+  if (query.name && definition.namespaced && !query.namespace) throw new AiReadError("INVALID_QUERY");
+  if (query.name && (request.labelSelector != null || request.fieldSelector != null || request.page != null))
+    throw new AiReadError("INVALID_QUERY");
+  for (const key of ["labelSelector", "fieldSelector"] as const) {
+    const selector = request[key];
+    if (selector == null) continue;
+    if (
+      typeof selector !== "string" ||
+      selector.length > 512 ||
+      !selector.trim() ||
+      !/^[a-zA-Z0-9._,=!/() -]+$/.test(selector)
+    )
+      throw new AiReadError("INVALID_QUERY");
+    query[key] = selector;
+  }
   return query;
 }
 
@@ -220,8 +254,10 @@ export function summarizeAiResource(
       const condition = record(entry);
       return { type: condition.type, status: condition.status };
     });
-  if (Array.isArray(rawStatus.containerStatuses))
-    healthStatus.containerStatuses = rawStatus.containerStatuses.slice(0, 100).map((entry) => {
+  const statuses = ["initContainerStatuses", "containerStatuses", "ephemeralContainerStatuses"].flatMap((key) => {
+    const entries = rawStatus[key];
+    if (!Array.isArray(entries)) return [];
+    return entries.slice(0, 100).map((entry) => {
       const container = record(entry);
       const state = record(container.state);
       const compactState: Record<string, unknown> = {};
@@ -230,20 +266,64 @@ export function summarizeAiResource(
           const detail = record(state[key]);
           compactState[key] = { reason: detail.reason, exitCode: detail.exitCode };
         }
+      const last = record(record(container.lastState).terminated);
       return {
         name: container.name,
         ready: container.ready,
         restartCount: container.restartCount,
         state: compactState,
+        ...(last.reason || last.exitCode != null
+          ? { lastTermination: { reason: last.reason, exitCode: last.exitCode } }
+          : {}),
+        ...(key === "initContainerStatuses"
+          ? { type: "init" }
+          : key === "ephemeralContainerStatuses"
+            ? { type: "ephemeral" }
+            : {}),
       };
     });
+  });
+  if (statuses.length) healthStatus.containerStatuses = statuses;
+  const containerNames: string[] = [];
+  if (raw.kind === "Pod") {
+    const spec = record(raw.spec);
+    for (const key of ["containers", "initContainers", "ephemeralContainers"]) {
+      const entries = spec[key];
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries.slice(0, 100)) {
+        const name = record(entry).name;
+        if (typeof name === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) containerNames.push(name);
+      }
+    }
+  }
+  const isEvent = raw.kind === "Event";
+  const target = record(raw.involvedObject ?? raw.regarding);
   const healthInput = {
     kind: raw.kind,
     apiVersion: raw.apiVersion,
     metadata: { name: rawMetadata.name, namespace: rawMetadata.namespace },
     status: healthStatus,
+    ...(containerNames.length ? { containerNames } : {}),
+    ...(isEvent
+      ? {
+          reason: raw.reason,
+          type: raw.type,
+          count: record(raw.series).count ?? raw.count ?? raw.deprecatedCount,
+          lastObserved:
+            record(raw.series).lastObservedTime ?? raw.lastTimestamp ?? raw.deprecatedLastTimestamp ?? raw.eventTime,
+          target: { kind: target.kind, name: target.name, namespace: target.namespace },
+          message: raw.message ?? raw.note,
+        }
+      : {}),
   };
-  const safe = bound(redactKubernetesPayload(raw, payloadKind ?? approved?.kind));
+  // field ownership can consume the whole list budget before [spec] or event evidence is reached
+  let detail = raw;
+  if (detailBudget < 100000 && rawMetadata.managedFields !== undefined) {
+    const metadata = { ...rawMetadata };
+    delete metadata.managedFields;
+    detail = { ...raw, metadata };
+  }
+  const safe = bound(redactKubernetesPayload(detail, payloadKind ?? approved?.kind));
   const detailLimited = limited;
 
   function summarize(current: unknown): Record<string, unknown> {
@@ -331,7 +411,14 @@ export function summarizeAiResource(
     const compact: Record<string, unknown> = { ...health, truncated: true };
     delete compact.metadata;
     delete compact.status;
-    for (const key of ["conditions", "containers"]) {
+    if (isEvent && typeof compact.message === "string") {
+      const message = compact.message;
+      compact.message = "";
+      compact.message = message.slice(0, Math.max(0, ceiling - JSON.stringify(compact).length));
+      while (typeof compact.message === "string" && compact.message.length && JSON.stringify(compact).length > ceiling)
+        compact.message = compact.message.slice(0, Math.floor(compact.message.length / 2));
+    }
+    for (const key of ["conditions", "containers", "containerNames"]) {
       const entries = compact[key];
       if (Array.isArray(entries)) while (entries.length && JSON.stringify(compact).length > ceiling) entries.pop();
     }

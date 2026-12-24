@@ -3,7 +3,30 @@ import type { AiResourceReference } from "./ai-extras";
 export type AiProvider = "codex" | "codex-api" | "claude" | "pi";
 export type AiApiServiceTier = "default" | "fast" | "ultrafast";
 
+export const AI_READ_FAILURES = {
+  NO_CLUSTER: "Open the target cluster before requesting Kubernetes data.",
+  CONTEXT_CHANGED: "The cluster context changed during the request. Start a new request in the intended cluster.",
+  UNKNOWN_POD_REF: "Use a ref from this question or the exact pod namespace and name.",
+  INVALID_PAGE: "Use nextPage from this question with the original list filters.",
+  INVALID_QUERY: "Check the object name, namespace and filters. A named namespaced object needs its namespace.",
+  INVALID_LOG_QUERY: "Provide a pod ref or its exact name and namespace, and a valid container name.",
+  BAD_REQUEST: "Check the selector or resource arguments.",
+  LOG_BAD_REQUEST: "Inspect the pod, select an exact container and check whether a previous instance exists.",
+  UNAUTHENTICATED: "The cluster API requires authentication.",
+  FORBIDDEN: "The API denied this specific read. Other resources and scopes may still be accessible.",
+  NOT_FOUND: "The requested object or API path was not found. Check the namespace and current names.",
+  EXPIRED: "The list snapshot expired. Narrow the query.",
+  THROTTLED: "The cluster API rate-limited the request.",
+  TIMEOUT: "The read timed out. Narrow the scope.",
+  SERVER_ERROR: "The cluster API or proxy is unavailable.",
+  UNSUPPORTED_RESOURCE: "Discover available resources before querying an unknown type.",
+  READ_UNAVAILABLE: "The read failed. No authorization cause can be inferred.",
+};
+
+export type AiReadFailure = keyof typeof AI_READ_FAILURES;
+
 export interface AiReadActivity {
+  reason?: AiReadFailure;
   method: "pods" | "nodes" | "resources" | "logs" | "dashboard";
   status: "ok" | "unavailable";
 }
@@ -25,6 +48,7 @@ export interface AiChatRequest {
     screen?: string;
     resource?: { kind?: string; namespace?: string; name?: string };
   };
+  workspace?: "power-logs" | "dashboard";
   systemPrompt?: string;
   reasoningEffort?: string;
   model: string;
@@ -71,6 +95,7 @@ export type AiFailureCode =
   | "UNSAFE_POLICY";
 
 export interface AiReadActivityEvent {
+  reason?: AiReadFailure;
   requestId: string;
   method: AiReadActivity["method"];
   status: "reading" | "ok" | "unavailable";
