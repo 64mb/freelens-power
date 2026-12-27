@@ -15,7 +15,7 @@ export class FreelensSession {
   private archiveDigest = "";
   private diagnostics = "";
 
-  async start(info: TestInfo) {
+  async start(info: TestInfo, options: { liveClaude?: boolean } = {}) {
     if (process.platform === "darwin" && process.env.E2E_ALLOW_VISIBLE_UI !== "1")
       throw new Error("Run UI tests in Linux with Xvfb. Visible macOS tests require E2E_ALLOW_VISIBLE_UI=1.");
     const executablePath = process.env.FREELENS_EXECUTABLE;
@@ -56,6 +56,18 @@ export class FreelensSession {
         }),
       );
     }
+    // keep credentials out of page evaluation, traces and scripted provider runs
+    const claudeKeys =
+      options.liveClaude && !process.env.CI && process.env.E2E_AI_LIVE === "claude"
+        ? [
+            "USER",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "NODE_EXTRA_CA_CERTS",
+          ]
+        : [];
     this.app = await _electron.launch({
       executablePath,
       args: ["--integration-testing", "--no-sandbox", "--disable-gpu"],
@@ -76,6 +88,7 @@ export class FreelensSession {
                 "HTTP_PROXY",
                 "HTTPS_PROXY",
                 "NO_PROXY",
+                ...claudeKeys,
               ].includes(entry[0]),
           ),
         ),
@@ -202,6 +215,14 @@ export class FreelensSession {
   }
 
   async close(info: TestInfo, final = true, failed = false) {
+    try {
+      await this.closeApp(info, failed);
+    } finally {
+      if (final && this.profile) await rm(this.profile, { recursive: true, force: true });
+    }
+  }
+
+  private async closeApp(info: TestInfo, failed: boolean) {
     if (this.app) {
       try {
         if ((failed || info.status !== info.expectedStatus) && this.window && !this.window.isClosed())
@@ -227,6 +248,5 @@ export class FreelensSession {
         }
       }
     }
-    if (final && this.profile) await rm(this.profile, { recursive: true, force: true });
   }
 }
