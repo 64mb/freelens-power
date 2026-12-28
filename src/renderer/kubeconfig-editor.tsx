@@ -121,7 +121,16 @@ export const KubeconfigEditor = observer(function KubeconfigEditor({
         )}
         {saved && <p role="status">Saved</p>}
         {discard && <p role="alert">Discard unsaved changes?</p>}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 16 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+            marginTop: 16,
+          }}
+        >
           <Renderer.Component.Button
             label={actionLabel("Reload", "refresh")}
             disabled={busy}
@@ -132,7 +141,7 @@ export const KubeconfigEditor = observer(function KubeconfigEditor({
               } else void load();
             }}
           />
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", marginLeft: "auto", gap: 8 }}>
             {discard && (
               <Renderer.Component.Button
                 label="Discard changes"

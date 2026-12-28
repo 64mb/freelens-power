@@ -270,6 +270,9 @@ it("edits and clears selector drafts only when saved", () => {
   expect(mocks.preferences.upsertCard).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Edit Example" }));
   fireEvent.change(screen.getByLabelText("CSS selector (optional)"), { target: { value: "x".repeat(513) } });
+  expect(screen.getByLabelText("CSS selector (optional)").getAttribute("aria-describedby")).toBe(
+    screen.getByRole("alert").id,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Save card" }));
   expect(mocks.preferences.upsertCard).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Clear selector" }));

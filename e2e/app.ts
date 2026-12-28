@@ -15,7 +15,7 @@ export class FreelensSession {
   private archiveDigest = "";
   private diagnostics = "";
 
-  async start(info: TestInfo, options: { liveClaude?: boolean } = {}) {
+  async start(info: TestInfo, options: { liveClaude?: boolean; isolatedConfig?: string } = {}) {
     if (process.platform === "darwin" && process.env.E2E_ALLOW_VISIBLE_UI !== "1")
       throw new Error("Run UI tests in Linux with Xvfb. Visible macOS tests require E2E_ALLOW_VISIBLE_UI=1.");
     const executablePath = process.env.FREELENS_EXECUTABLE;
@@ -28,7 +28,9 @@ export class FreelensSession {
       const appData = join(this.profile, "Freelens");
       const home = join(appData, "home");
       await mkdir(join(home, ".kube"), { recursive: true });
-      await copyFile(kubeconfig, join(home, ".kube", "config"));
+      const configPath = join(home, ".kube", "config");
+      if (options.isolatedConfig) await writeFile(configPath, options.isolatedConfig, { mode: 0o600 });
+      else await copyFile(kubeconfig, configPath);
       const archive = resolve(process.env.EXTENSION_ARCHIVE!);
       const entries = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).trim().split("\n");
       if (entries.some((entry) => !entry.startsWith("package/") || entry.split("/").includes(".."))) {
@@ -166,22 +168,24 @@ export class FreelensSession {
     await this.window.evaluate("globalThis.FreelensExtensionApi.Renderer.Navigation.navigate('/catalog')");
   }
 
-  async cluster(info: TestInfo): Promise<Frame> {
+  async cluster(info: TestInfo, context?: string): Promise<Frame> {
     const existingFrame = this.window.locator('[id^="cluster-frame-"]').first();
-    if (!(await existingFrame.isVisible())) {
+    if (context || !(await existingFrame.isVisible())) {
       await this.window.evaluate("globalThis.FreelensExtensionApi.Renderer.Navigation.navigate('/catalog')");
       await this.window.getByRole("treeitem", { name: "Clusters", exact: true }).click();
       const catalog = this.window.getByTestId("catalog-list-for-Clusters");
       await expect(catalog).toBeVisible();
-      await expect(catalog.locator('[data-testid^="icon-for-menu-actions-for-catalog-for-"]')).toHaveCount(1);
+      await expect(catalog.locator('[data-testid^="icon-for-menu-actions-for-catalog-for-"]')).toHaveCount(
+        context ? 2 : 1,
+      );
       const row = catalog
         .locator(".TableRow")
-        .filter({ has: this.window.getByText("kind-power-e2e", { exact: true }) });
+        .filter({ has: this.window.getByText(context ?? "kind-power-e2e", { exact: true }) });
       await expect(row).toHaveCount(1);
       await expect(row.locator('[data-testid^="icon-for-menu-actions-for-catalog-for-"]')).toHaveCount(1);
-      await row.getByText("kind-power-e2e", { exact: true }).click();
+      await row.getByText(context ?? "kind-power-e2e", { exact: true }).click();
     }
-    const iframe = this.window.locator('[id^="cluster-frame-"]').first();
+    const iframe = this.window.locator('[id^="cluster-frame-"]:visible').first();
     await expect(iframe).toBeVisible();
     const frame = await (await iframe.elementHandle())?.contentFrame();
     if (!frame) throw new Error("The kind cluster frame did not attach");

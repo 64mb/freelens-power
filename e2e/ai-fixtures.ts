@@ -108,6 +108,61 @@ export async function createAiProbe() {
     };
     return {
       namespace,
+      server,
+      createComparison() {
+        const deployment = "replica-probe";
+        // the standalone probe matches the deployment selector but has no [ReplicaSet] owner
+        const template = {
+          metadata: { labels: { app, fixture: deployment } },
+          spec: {
+            automountServiceAccountToken: false,
+            terminationGracePeriodSeconds: 1,
+            containers: [container("worker", 'echo "INFO replica marker=replica-$marker"; sleep 1800')],
+          },
+        };
+        run(
+          [...scoped, "create", "-f", "-"],
+          JSON.stringify({
+            apiVersion: "apps/v1",
+            kind: "Deployment",
+            metadata: { name: deployment, namespace },
+            spec: { replicas: 2, selector: { matchLabels: { app } }, template },
+          }),
+        );
+        run([...scoped, "rollout", "status", `deployment/${deployment}`, "--timeout=90s"], undefined, 95000);
+        const names = run([...scoped, "get", "pods", "-l", `fixture=${deployment}`, "-o", "name"]).split("\n");
+        if (names.length !== 2) throw new Error("Expected two comparison replicas");
+        const replicas = names.map((resource) => {
+          const line = run([...scoped, "logs", resource, "-c", "worker", "--tail=1"]);
+          const marker = line.match(/ marker=(replica-[a-f0-9-]{36})$/)?.[1];
+          if (!marker) throw new Error("Missing replica log marker");
+          return { name: resource.replace(/^pod\//, ""), marker };
+        });
+        return { deployment, replicas };
+      },
+      isolatedConfig(mode: "restricted" | "switch" | "interrupt", endpoint = server) {
+        const config = JSON.parse(run(["config", "view", "--minify", "--flatten", "--raw", "-o", "json"]));
+        config.clusters[0].cluster.server = endpoint;
+        if (mode === "interrupt") return JSON.stringify(config);
+        const reader = "probe-reader";
+        run([...scoped, "create", "serviceaccount", reader]);
+        run([...scoped, "create", "role", reader, "--verb=get,list,watch", "--resource=pods"]);
+        run([
+          ...scoped,
+          "create",
+          "rolebinding",
+          reader,
+          `--role=${reader}`,
+          `--serviceaccount=${namespace}:${reader}`,
+        ]);
+        const token = run([...scoped, "create", "token", reader, "--duration=10m"]);
+        const name = mode === "switch" ? "kind-power-reader" : context;
+        const restricted = { name, context: { cluster: config.clusters[0].name, user: reader, namespace } };
+        const user = { name: reader, user: { token } };
+        config.contexts = mode === "switch" ? [...config.contexts, restricted] : [restricted];
+        config.users = mode === "switch" ? [...config.users, user] : [user];
+        return JSON.stringify(config);
+      },
       labelSelector,
       pod,
       previous: marker("worker", "worker-before-", true),

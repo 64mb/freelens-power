@@ -41,7 +41,7 @@ const styles = `
 .power-icon-glyph { display: flex; align-items: center; justify-content: center; min-height: 54px; padding: 6px; border: 1px solid var(--borderFaintColor); border-radius: 8px; background: var(--contentColor); cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
 .power-icon-glyph:hover, .power-icon-glyph[aria-pressed=true] { border-color: var(--primary); background: color-mix(in srgb,var(--primary) 8%,var(--contentColor)); }
 .power-icon-glyph img { width: 38px; height: 38px; }
-.power-icon-swatches { display: flex; align-items: center; gap: 8px; }
+.power-icon-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .power-icon-swatch { width: 22px; height: 22px; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
 .power-icon-swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--mainBackground),0 0 0 3px var(--primary); }
 .power-icon-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--borderFaintColor); }
@@ -49,7 +49,7 @@ const styles = `
 .power-icon-error { color: var(--colorError); font-size: 12px; line-height: 1.5; }
 @media (max-width: 900px) { .power-icon-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
 @media (max-width: 700px) { .power-icon-header { align-items: stretch; flex-direction: column; } .power-icon-search { width: 100%; } .power-icon-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } .ClusterManager main.power-icon-studio, .power-icon-studio { padding: 20px; } }
-@media (max-width: 480px) { .power-icon-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .power-icon-editor { grid-template-columns: 1fr; } .power-icon-preview { flex-direction: row; padding: 16px; } .power-icon-preview-main { width: 72px; height: 72px; } }
+@media (max-width: 540px) { .power-icon-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .power-icon-editor { grid-template-columns: minmax(0,1fr); } .power-icon-preview { flex-direction: row; padding: 16px; } .power-icon-preview-main { width: 72px; height: 72px; } }
 @media (prefers-reduced-motion: reduce) { .power-icon-card { transition: none; transform: none; } }
 `;
 
@@ -119,6 +119,8 @@ export function IconEditor({
               id="power-icon-label"
               type="text"
               value={design.label}
+              aria-invalid={!validDesign}
+              aria-describedby={validDesign ? undefined : "power-icon-label-error"}
               onChange={(event) => update("label", Array.from(event.target.value).slice(0, 3).join(""))}
               disabled={busy}
               autoFocus
@@ -182,7 +184,7 @@ export function IconEditor({
         </div>
       </div>
       {!validDesign && (
-        <div role="alert" className="power-icon-error">
+        <div id="power-icon-label-error" role="alert" className="power-icon-error">
           Use up to three visible characters for the label.
         </div>
       )}

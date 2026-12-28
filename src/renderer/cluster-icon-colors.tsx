@@ -59,11 +59,11 @@ const styles = `
 .power-icon-palette button:focus-visible, .power-icon-palette input:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .power-icon-palette-trigger { display: flex; align-items: center; gap: 9px; padding: 5px 7px; border: 1px solid var(--borderFaintColor); border-radius: 7px; background: var(--contentColor); color: var(--textColorSecondary); }
 .power-icon-palette-trigger code { font: 11px var(--font-monospace,monospace); }
-.power-icon-palette-well { width: 22px; height: 22px; border-radius: 5px; border: 1px solid rgb(255 255 255 / 15%); }
-.power-icon-palette-panel { position: absolute; z-index: 4; right: 0; top: calc(100% + 7px); box-sizing: border-box; width: 280px; max-width: calc(100vw - 72px); padding: 14px; border: 1px solid var(--borderFaintColor); border-radius: 11px; background: var(--mainBackground); color: var(--textColorPrimary); box-shadow: 0 12px 36px rgb(0 0 0 / 35%); display: grid; gap: 14px; }
+.power-icon-palette-well { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--borderColor); }
+.power-icon-palette-panel { position: absolute; z-index: 4; right: 0; top: calc(100% + 7px); box-sizing: border-box; width: 280px; max-width: calc(100vw - 96px); padding: 14px; border: 1px solid var(--borderFaintColor); border-radius: 11px; background: var(--mainBackground); color: var(--textColorPrimary); box-shadow: 0 12px 36px rgb(0 0 0 / 35%); display: grid; gap: 14px; }
 .power-icon-palette-heading { font-size: 11px; color: var(--textColorSecondary); margin-bottom: 8px; }
 .power-icon-palette-grid { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); gap: 6px; }
-.power-icon-palette-swatch { width: 100%; max-width: 23px; height: auto; aspect-ratio: 1; min-width: 0; padding: 0; border: 1px solid rgb(255 255 255 / 18%); border-radius: 6px; }
+.power-icon-palette-swatch { width: 100%; max-width: 23px; height: auto; aspect-ratio: 1; min-width: 0; padding: 0; border: 1px solid var(--borderColor); border-radius: 6px; }
 .power-icon-palette-swatch[aria-pressed=true] { outline: 2px solid var(--textColorPrimary); outline-offset: 2px; }
 `;
 

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { summarizeAiResource } from "./ai-resources";
+import { aiReadQuery, summarizeAiResource } from "./ai-resources";
 
 it.each([
   "v1",
@@ -53,4 +53,26 @@ it("bounds long event messages and preserves their target", () => {
   );
   expect(result).toMatchObject({ target: { name: "example" }, truncated: true, reason: "BackOff" });
   expect(JSON.stringify(result).length).toBeLessThanOrEqual(900);
+});
+
+it.each(["name", "namespace"])("rejects an empty %s instead of expanding a pod read", (field) => {
+  expect(() => aiReadQuery({ method: "pods", [field]: "" })).toThrow("INVALID_QUERY");
+});
+
+it("retains scheduling, eviction and scaling evidence when annotations fill the detail budget", () => {
+  const metadata = { name: "example", annotations: { other: "x".repeat(900) } };
+  const condition = { type: "Ready", status: "Unknown", reason: "NodeStatusUnknown" };
+  const items = [
+    { kind: "Pod", metadata, spec: { nodeName: "worker" }, status: { phase: "Failed", reason: "Evicted" } },
+    { kind: "Node", metadata, spec: { unschedulable: true }, status: { conditions: [condition] } },
+    { kind: "HorizontalPodAutoscaler", metadata, status: { currentReplicas: 2, desiredReplicas: 4 } },
+  ];
+  expect(summarizeAiResource({ items }, undefined, 300)).toMatchObject({
+    truncated: true,
+    items: [
+      { nodeName: "worker", phase: "Failed", reason: "Evicted" },
+      { unschedulable: true, conditions: [condition] },
+      { counts: { currentReplicas: 2, desiredReplicas: 4 } },
+    ],
+  });
 });

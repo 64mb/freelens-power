@@ -37,11 +37,12 @@ export class AiUnsupportedResourceError extends AiReadError {
 export interface AiReadRequest {
   apiVersion?: string | null;
   kind?: string | null;
-  method: "pods" | "nodes" | "resources" | "logs" | "dashboard";
+  method: "pods" | "nodes" | "resources" | "logs" | "dashboard" | "diagnose" | "compare";
   resource?: string;
   ref?: string | null;
   container?: string | null;
   previous?: boolean | null;
+  sinceSeconds?: number | null;
   labelSelector?: string | null;
   fieldSelector?: string | null;
   page?: string | null;
@@ -125,8 +126,8 @@ export function aiReadQuery(request: AiReadRequest, catalog: AiDiscoveredResourc
       .split(".")[0];
   if (resource && resource !== query.resource && resource !== `${query.resource}.${query.apiVersion.split("/")[0]}`)
     throw new AiUnsupportedResourceError();
-  if (request.name) query.name = identifier(request.name);
-  if (request.namespace) {
+  if (request.name != null) query.name = identifier(request.name);
+  if (request.namespace != null) {
     if (!definition.namespaced) throw new AiReadError("INVALID_QUERY");
     query.namespace = identifier(request.namespace);
   }
@@ -252,7 +253,7 @@ export function summarizeAiResource(
   if (Array.isArray(rawStatus.conditions))
     healthStatus.conditions = rawStatus.conditions.slice(0, 30).map((entry) => {
       const condition = record(entry);
-      return { type: condition.type, status: condition.status };
+      return { type: condition.type, status: condition.status, reason: condition.reason };
     });
   const statuses = ["initContainerStatuses", "containerStatuses", "ephemeralContainerStatuses"].flatMap((key) => {
     const entries = rawStatus[key];
@@ -285,8 +286,8 @@ export function summarizeAiResource(
   });
   if (statuses.length) healthStatus.containerStatuses = statuses;
   const containerNames: string[] = [];
+  const spec = record(raw.spec);
   if (raw.kind === "Pod") {
-    const spec = record(raw.spec);
     for (const key of ["containers", "initContainers", "ephemeralContainers"]) {
       const entries = spec[key];
       if (!Array.isArray(entries)) continue;
@@ -303,6 +304,8 @@ export function summarizeAiResource(
     apiVersion: raw.apiVersion,
     metadata: { name: rawMetadata.name, namespace: rawMetadata.namespace },
     status: healthStatus,
+    ...(raw.kind === "Pod" ? { nodeName: spec.nodeName, reason: rawStatus.reason } : {}),
+    ...(raw.kind === "Node" ? { unschedulable: spec.unschedulable === true } : {}),
     ...(containerNames.length ? { containerNames } : {}),
     ...(isEvent
       ? {
@@ -342,6 +345,12 @@ export function summarizeAiResource(
       "readyReplicas",
       "availableReplicas",
       "updatedReplicas",
+      "unavailableReplicas",
+      "currentReplicas",
+      "desiredReplicas",
+      "numberUnavailable",
+      "numberAvailable",
+      "updatedNumberScheduled",
       "numberReady",
       "desiredNumberScheduled",
       "currentNumberScheduled",

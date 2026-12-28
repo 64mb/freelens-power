@@ -1,8 +1,10 @@
+import { existsSync } from "node:fs";
 import { chmod, copyFile, mkdir, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import { createAiProbe } from "./ai-fixtures";
+import { createAiRelay } from "./ai-relay";
 import { FreelensSession } from "./app";
 
 const names = { codex: "Codex", claude: "Claude", pi: "Pi" };
@@ -132,9 +134,120 @@ for (const provider of providers) {
     const activity = panel.locator(".power-ai-read-activity");
     await expect(activity.locator('[data-method="logs"][data-status="ok"]')).toHaveCount(3);
     if (!live) {
+      const summary = activity.locator("summary");
+      await expect(summary).toContainText(/6 reads · 1 unavailable · [\d.]+ (?:ms|s) total/);
+      if (provider === "codex") {
+        await answer.screenshot({ path: info.outputPath("ai-read-collapsed.png"), animations: "disabled" });
+      }
+      await summary.click();
+      const worker = activity.locator('[data-method="logs"][data-status="ok"]').filter({ hasText: "last 15 min" });
+      await expect(worker).toContainText(probe.pod);
+      await expect(worker).toContainText(/container worker · current · last 15 min · [1-9]\d* nonempty lines? sampled/);
       await expect(activity.locator('[data-method="pods"][data-status="ok"]')).toHaveCount(1);
       await expect(activity.locator('[data-method="logs"][data-status="unavailable"]')).toContainText("bad request");
       await expect(activity.locator('[data-method="resources"][data-status="ok"]')).toHaveCount(1);
+      if (provider === "codex") {
+        await expect.poll(() => activity.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+        await session.window.mouse.move(2, 2);
+        await activity.screenshot({ path: info.outputPath("ai-read-details.png"), animations: "disabled" });
+      }
     }
   });
+}
+
+if (!live && process.env.E2E_LANE === "extended") {
+  test("AI chat diagnoses a restarted pod and compares owned replicas with scripted Codex", async ({
+    session,
+    probe,
+  }, info) => {
+    const { deployment, replicas } = probe.createComparison();
+    await session.start(info);
+    await prepareChat(session, "codex");
+    await session.install(info);
+    const frame = await session.cluster(info);
+    await configureCli(session, "codex");
+    await frame.getByRole("button", { name: "Open AI assistant", exact: true }).click();
+    const panel = frame.getByRole("complementary", { name: "AI assistant" });
+    const answers = panel.locator(".power-ai-message-assistant:not(.power-ai-partial-answer)");
+    const ask = async (question: string, count: number) => {
+      await panel.getByLabel("Message", { exact: true }).fill(`Probe ${question} in ${probe.namespace}`);
+      await panel.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(answers).toHaveCount(count, { timeout: 45000 });
+      const answer = answers.nth(count - 1);
+      await expect(answer.locator('[data-method="logs"][data-status="ok"]')).toHaveCount(2);
+      await expect(answer.locator('[data-status="unavailable"]')).toHaveCount(0);
+      return answer.locator(".power-ai-markdown").innerText();
+    };
+    const diagnosis = await ask(`diagnose ${probe.pod}`, 1);
+    expect(diagnosis).toContain(`${probe.pod} ${probe.previous} ${probe.current}`);
+    const comparison = await ask(`compare ${deployment}`, 2);
+    for (const { name, marker } of replicas) expect(comparison).toContain(`${name} ${marker}`);
+    expect(comparison).not.toContain(probe.pod);
+    expect(comparison).not.toContain(probe.current);
+  });
+
+  for (const scenario of ["restricted", "switch", "interrupt"] as const) {
+    test(`AI chat exercises ${scenario} access with scripted Codex`, async ({ session, probe }, info) => {
+      const relay = scenario === "interrupt" ? await createAiRelay(probe.server) : undefined;
+      try {
+        await session.start(info, { isolatedConfig: probe.isolatedConfig(scenario, relay?.endpoint) });
+        await prepareChat(session, "codex");
+        await session.install(info);
+        const frame = await session.cluster(info, scenario === "switch" ? "kind-power-e2e" : undefined);
+        await configureCli(session, "codex");
+        await frame.getByRole("button", { name: "Open AI assistant", exact: true }).click();
+        const panel = frame.getByRole("complementary", { name: "AI assistant" });
+        const question = `Exercise ${scenario} access in namespace ${probe.namespace} matching ${probe.labelSelector}`;
+        await panel.getByLabel("Message", { exact: true }).fill(question);
+        await panel.getByRole("button", { name: "Send", exact: true }).click();
+        const stage = (name: string) => join(session.profile, "bin", name);
+        const wait = (name: string) => expect.poll(() => existsSync(stage(name)), { timeout: 45000 }).toBe(true);
+        const resume = (name: string) => writeFile(stage(`${name}.resume`), "");
+        const answer = panel.locator(".power-ai-message-assistant:not(.power-ai-partial-answer) .power-ai-markdown");
+        if (scenario === "switch") {
+          await wait("ready");
+          const other = await session.cluster(info, "kind-power-reader");
+          expect(other.url()).not.toBe(frame.url());
+          await other.getByRole("button", { name: "Open AI assistant", exact: true }).click();
+          const otherPanel = other.getByRole("complementary", { name: "AI assistant" });
+          await expect(otherPanel).toBeVisible();
+          await resume("ready");
+          await expect(answer).toContainText(probe.current);
+          await expect(otherPanel).not.toContainText(probe.namespace);
+          await expect(otherPanel).not.toContainText(probe.current);
+          await expect(otherPanel.locator(".power-ai-message-assistant")).toHaveCount(0);
+        } else if (relay) {
+          await wait("ready");
+          relay.interrupt();
+          await resume("ready");
+          await wait("retry");
+          relay.resume();
+          await resume("retry");
+          await expect(answer).toContainText(probe.previous);
+        } else {
+          await expect(answer).toContainText("scoped reads only");
+          await expect(panel).not.toContainText(probe.current);
+        }
+        await expect(answer).toContainText(probe.pod);
+        const activity = panel.locator(".power-ai-read-activity");
+        await expect(activity.locator('[data-method="pods"][data-status="ok"]')).toHaveCount(1);
+        await expect(activity.locator('[data-method="pods"][data-status="unavailable"]')).toHaveCount(
+          scenario === "restricted" ? 2 : 0,
+        );
+        await expect(activity.locator('[data-method="logs"][data-status="unavailable"]')).toHaveCount(
+          scenario === "switch" ? 0 : 1,
+        );
+        await expect(activity.locator('[data-method="logs"][data-status="ok"]')).toHaveCount(
+          scenario === "restricted" ? 0 : 1,
+        );
+        if (scenario === "restricted") {
+          await activity.locator("summary").click();
+          await session.window.mouse.move(2, 2);
+          await activity.screenshot({ path: info.outputPath("ai-read-restricted.png"), animations: "disabled" });
+        }
+      } finally {
+        relay?.close();
+      }
+    });
+  }
 }

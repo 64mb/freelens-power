@@ -2,26 +2,6 @@ export function startHostLayoutStyles(): () => void {
   const style = document.createElement("style");
   style.dataset.freelensPower = "host-layout";
   style.textContent = `
-    :root .SettingLayout [class*="close-button-module__closeButton--"] {
-      box-sizing: border-box;
-      border: 1px solid color-mix(in srgb, var(--borderColor) 75%, var(--textColorSecondary) 25%);
-      border-radius: 6px;
-      background: var(--contentColor);
-    }
-    :root .SettingLayout [class*="close-button-module__closeButton--"] > .Icon {
-      --size: 18px;
-      width: 18px;
-      height: 18px;
-      font-size: 18px;
-      color: var(--textColorSecondary);
-      opacity: 1;
-    }
-    :root .SettingLayout [class*="close-button-module__closeButton--"]:hover {
-      border-color: var(--textColorAccent);
-      background: color-mix(in srgb, var(--contentColor) 92%, var(--primary) 8%);
-    }
-    :root .SettingLayout [class*="close-button-module__closeButton--"]:hover > .Icon { color: var(--textColorAccent); }
-
     :root [data-testid="add-cluster-page"] > .contentRegion > .content {
       width: min(1320px, calc(100vw - 96px));
       max-width: none;

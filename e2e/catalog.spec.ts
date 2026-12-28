@@ -180,6 +180,7 @@ test("Clusters catalog menus and isolated kubeconfig editor lifecycle", async ({
     await focusFixture.focus();
     await window.keyboard.press("1");
     await expect(window.locator('[id^="cluster-frame-"]').first()).not.toBeVisible();
+    await expect(window.getByTestId("welcome-menu-container")).toBeVisible();
     await window.keyboard.press("0");
     await window.getByRole("treeitem", { name: "Clusters", exact: true }).click();
     await expect(catalog).toBeVisible();

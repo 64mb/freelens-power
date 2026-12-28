@@ -66,9 +66,11 @@ export function SettingsModal({
         .power-settings-dialog .power-ai-prompt:focus { outline: 1px solid var(--primary); border-color: var(--primary); }
         .power-settings-dialog .power-dashboard-selector-editor { display: grid; gap: 12px; }
         .power-settings-dialog .power-dashboard-selector-field { display: flex; align-items: center; gap: 8px; }
-        .power-settings-dialog .power-dashboard-selector-input { flex: 1; min-width: 0; border: 1px solid var(--borderFaintColor); border-radius: 7px; padding: 4px 8px; background: var(--contentColor); transition: border-color 160ms ease; }
-        .power-settings-dialog .power-dashboard-selector-input:focus-within { border-color: var(--primary); }
-        .power-settings-dialog .power-dashboard-selector-input .input-area { border-bottom: 0; }
+        .power-settings-dialog .power-settings-row .Input > .input-area { box-sizing: border-box; min-height: 32px; border: 1px solid var(--borderColor); border-radius: 6px; padding: 0 9px; background: var(--contentColor); }
+        .power-settings-dialog .power-settings-row .Input > .input-area:focus-within { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+        .power-settings-dialog .power-settings-row .Input > .input-area:has([aria-invalid=true]):not(:focus-within) { border-color: var(--colorError); }
+        .power-settings-dialog .power-settings-row .Select__control { min-height: 32px; border-radius: 6px; }
+        .power-settings-dialog .power-dashboard-selector-input { flex: 1; min-width: 0; }
         .power-settings-dialog .power-dashboard-selector-input input { font-family: var(--font-monospace, monospace); }
         .power-settings-dialog button.power-settings-icon-action { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; min-width: 30px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--textColorSecondary); cursor: pointer; transition: color 160ms ease, background-color 160ms ease; }
         .power-settings-dialog button.power-settings-icon-action:disabled { opacity: .45; cursor: default; }
@@ -80,7 +82,18 @@ export function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-heading`}
-        style={{ display: "grid", gap: 16, padding: 24, width, maxWidth: "calc(100vw - 48px)" }}
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
+          gap: 16,
+          padding: "clamp(16px, calc(5vh - 20px), 24px) 24px",
+          width,
+          boxSizing: "border-box",
+          maxWidth: "calc(100vw - 48px)",
+          maxHeight: "calc(100vh - 48px)",
+          overflow: "auto",
+          overflowWrap: "anywhere",
+        }}
       >
         <h2 id={`${id}-heading`} style={{ margin: 0 }}>
           {title}
@@ -98,7 +111,7 @@ export function SettingsField({ id, label, children }: { id: string; label: Reac
       style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 20 }}
     >
       <label htmlFor={id}>{label}</label>
-      <div style={{ width: 340, maxWidth: "100%", flexShrink: 0 }}>{children}</div>
+      <div style={{ width: 340, minWidth: 0, maxWidth: "100%", flexShrink: 0 }}>{children}</div>
     </div>
   );
 }

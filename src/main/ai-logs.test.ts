@@ -104,3 +104,35 @@ it("accepts only a single container name and a boolean previous flag in bounded 
   }
   expect(() => aiLogQuery({ ...request, previous: "true" as unknown as boolean })).toThrow("INVALID_LOG_QUERY");
 });
+
+it("bounds log windows and removes Kubernetes timestamps before redaction", () => {
+  const request = { method: "logs", namespace: "default", name: "example" } as const;
+  for (const sinceSeconds of [300, 900, 3600]) {
+    expect(aiLogQuery({ ...request, sinceSeconds }).query).toMatchObject({
+      sinceSeconds,
+      timestamps: true,
+      follow: false,
+      tailLines: 100,
+      limitBytes: 65536,
+    });
+  }
+  for (const sinceSeconds of [0, -900, 301, 100000, 900.1, NaN, "900" as unknown as number]) {
+    expect(() => aiLogQuery({ ...request, sinceSeconds })).toThrow("INVALID_LOG_QUERY");
+  }
+  const firstTimestamp = "2026-01-01T00:00:00.123456789Z";
+  const lastTimestamp = "2026-01-01T00:01:00Z";
+  const yaml = ["kind: Secret", "apiVersion: v1", "data:", "  TOKEN: private-value"].map(
+    (line) => firstTimestamp + " " + line,
+  );
+  const logs = summarizeAiLogs([...yaml, lastTimestamp + " ---", lastTimestamp + " ERROR example"].join("\n"), 900);
+  expect(logs).toMatchObject({ sinceSeconds: 900, firstTimestamp, lastTimestamp, errorLines: 1 });
+  expect(logs.lines.join("\n")).not.toContain("private-value");
+  expect(logs.lines.join("\n")).toContain("[REDACTED]");
+  for (const zone of ["+03:00", "-04:30"]) {
+    const time = `2026-01-01T10:00:00${zone}`;
+    const json = JSON.stringify({ kind: "Secret", apiVersion: "v1", data: { key: "private-value" } });
+    const summary = summarizeAiLogs(`${time} ${json}`, 300);
+    expect(summary.firstTimestamp).toBe(time);
+    expect(summary.lines.join("")).not.toContain("private-value");
+  }
+});

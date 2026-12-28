@@ -100,7 +100,7 @@ describe("AI native log flow", () => {
       .mockResolvedValue("ERROR EXAMPLE_KEY=example-sensitive timeout\nwarning example-sensitive\n");
     const resolver = vi.fn().mockReturnValue({ read, readLogs });
     const controller = new AbortController();
-    await expect(runAiChat(request, resolver, controller.signal)).resolves.toEqual({
+    await expect(runAiChat(request, resolver, controller.signal)).resolves.toMatchObject({
       text: "The sample contains one error and one warning",
       reads: [{ method: "logs", status: "ok" }],
     });
@@ -134,7 +134,7 @@ describe("AI native log flow", () => {
     ]);
     const read = vi.fn().mockRejectedValue(new Error("example-sensitive"));
     const response = await runAiChat(request, () => ({ read }));
-    expect(response).toEqual({ text: "The read succeeded", reads: [{ method: "pods", status: "unavailable" }] });
+    expect(response).toMatchObject({ text: "The read succeeded", reads: [{ method: "pods", status: "unavailable" }] });
     expect(read).toHaveBeenCalledExactlyOnceWith(
       { apiVersion: "v1", kind: "Pod", resource: "pods", namespace: "default" },
       expect.any(AbortSignal),
@@ -153,7 +153,7 @@ describe("AI native log flow", () => {
     ]);
     const read = vi.fn();
     const response = await runAiChat(request, () => ({ read }));
-    expect(response.reads).toEqual([]);
+    expect(response.reads).toMatchObject([]);
     expect(read).not.toHaveBeenCalled();
   });
 
@@ -187,7 +187,7 @@ describe("AI native log flow", () => {
     });
     const readLogs = vi.fn().mockResolvedValue("error example-sensitive");
     const response = await runAiChat(request, () => ({ read, readLogs }));
-    expect(response.reads).toEqual([
+    expect(response.reads).toMatchObject([
       { method: "pods", status: "ok" },
       { method: "logs", status: "ok" },
     ]);
@@ -226,7 +226,7 @@ describe("AI native log flow", () => {
     const readLogs = vi.fn();
     const response = await runAiChat(request, () => ({ read: vi.fn(), readLogs }));
     expect(readLogs).not.toHaveBeenCalled();
-    expect(response.reads).toEqual([{ method: "logs", status: "unavailable", reason: "UNKNOWN_POD_REF" }]);
+    expect(response.reads).toMatchObject([{ method: "logs", status: "unavailable", reason: "UNKNOWN_POD_REF" }]);
   });
 
   it("reports fixed progress in read order and isolates observer errors", async () => {
@@ -246,7 +246,7 @@ describe("AI native log flow", () => {
       },
     );
     expect(result.text).toBe("Done");
-    expect(events).toEqual([
+    expect(events).toMatchObject([
       { method: "nodes", status: "reading" },
       { method: "nodes", status: "ok" },
       { method: "logs", status: "reading" },
@@ -284,7 +284,7 @@ describe("AI native log flow", () => {
       { apiVersion: "example.com/v1", kind: "Example", resource: "examples", namespace: "default" },
       expect.any(AbortSignal),
     );
-    expect(response.reads).toEqual([
+    expect(response.reads).toMatchObject([
       { method: "resources", status: "ok" },
       { method: "resources", status: "ok" },
     ]);
@@ -346,7 +346,7 @@ describe("Claude native read flow", () => {
     const read = vi.fn();
     await expect(
       runAiChat({ ...request, provider: "claude", model: "sonnet" }, () => ({ read, readLogs })),
-    ).resolves.toEqual({ text: "One error", provider: "claude", reads: [{ method: "logs", status: "ok" }] });
+    ).resolves.toMatchObject({ text: "One error", provider: "claude", reads: [{ method: "logs", status: "ok" }] });
     expect(spawnMock.mock.calls.every(([command]) => command === "claude")).toBe(true);
     expect(read).not.toHaveBeenCalled();
     expect(readLogs).toHaveBeenCalledTimes(1);
@@ -485,8 +485,8 @@ describe("bounded AI answer synthesis", () => {
     const activity = vi.fn();
     const result = await runAiChat(request, () => ({ read }), undefined, activity);
     expect(read).toHaveBeenCalledOnce();
-    expect(result.reads).toEqual([{ method: "pods", status: "ok" }]);
-    expect(activity.mock.calls.map(([event]) => event)).toEqual([
+    expect(result.reads).toMatchObject([{ method: "pods", status: "ok" }]);
+    expect(activity.mock.calls.map(([event]) => event)).toMatchObject([
       { method: "pods", status: "reading" },
       { method: "pods", status: "ok" },
     ]);
@@ -510,7 +510,7 @@ describe("bounded AI answer synthesis", () => {
     const response = await runAiChat(request, () => ({ read, discover }), undefined, activity);
     expect(read).toHaveBeenCalledOnce();
     expect(discover).toHaveBeenCalledOnce();
-    expect(response.reads).toEqual([
+    expect(response.reads).toMatchObject([
       { method: "pods", status: "ok" },
       { method: "resources", status: "ok" },
     ]);
@@ -529,7 +529,7 @@ describe("bounded AI answer synthesis", () => {
     const readLogs = vi.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue("error");
     const resolve = () => ({ read: vi.fn(), readLogs });
     const first = await runAiChat(request, resolve);
-    expect(first.reads).toEqual([{ method: "logs", status: "unavailable" }]);
+    expect(first.reads).toMatchObject([{ method: "logs", status: "unavailable" }]);
     await runAiChat(request, resolve);
     expect(readLogs).toHaveBeenCalledTimes(2);
   });
@@ -616,7 +616,7 @@ describe("parallel AI reads", () => {
 it("measures one read latency for a batch versus four latencies for sequential requests", async () => {
   const tools = Array.from({ length: 4 }, (_, index) => ({ method: "nodes", name: `worker-${index}` }));
   let clock = 0;
-  const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+  const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
   const measure = async (batched: boolean) => {
     const { prompts } = mockTurns([
       ...(batched ? [{ text: "", tool: tools }] : tools.map((tool) => ({ text: "", tool }))),
@@ -639,7 +639,8 @@ it("measures one read latency for a batch versus four latencies for sequential r
       clock += 100;
       for (const resolve of pending.splice(0)) resolve();
     }
-    await result;
+    const answer = await result;
+    expect(answer.timings).toEqual({ totalMs: elapsedMs, readMs: elapsedMs, modelMs: 0, rounds: prompts.length });
     return { elapsedMs, modelTurns: prompts.length };
   };
   try {
@@ -704,7 +705,7 @@ describe("AI dashboard flow", () => {
     });
     expect(read).toHaveBeenCalledOnce();
     expect(activity).toHaveBeenCalledTimes(2);
-    expect(result.reads).toEqual([{ method: "dashboard", status: "unavailable" }]);
+    expect(result.reads).toMatchObject([{ method: "dashboard", status: "unavailable" }]);
     expect(prompts[2].match(/READ_UNAVAILABLE/g)).toHaveLength(3);
     expect(prompts[2]).not.toContain("private widget details");
   });
@@ -743,7 +744,7 @@ describe("AI dashboard flow", () => {
     expect(read).toHaveBeenCalledWith("status", undefined);
     expect(prompts[0]).toContain("https://example.com/status");
     expect(prompts[1]).toContain("Healthy");
-    expect(result.reads).toEqual([{ method: "dashboard", status: "ok" }]);
+    expect(result.reads).toMatchObject([{ method: "dashboard", status: "ok" }]);
   });
   it.each([
     { method: "dashboard", name: "unknown" },
@@ -759,7 +760,7 @@ describe("AI dashboard flow", () => {
       read,
     });
     expect(read).not.toHaveBeenCalled();
-    expect(result.reads).toEqual([{ method: "dashboard", status: "unavailable" }]);
+    expect(result.reads).toMatchObject([{ method: "dashboard", status: "unavailable" }]);
   });
 });
 
@@ -876,5 +877,165 @@ describe("targeted cluster evidence", () => {
     expect(prompts[3]).toContain("LOG_BAD_REQUEST:");
     expect(prompts[4]).toContain("recovered");
     expect(prompts.join("")).not.toContain("private-detail");
+  });
+});
+
+describe("bounded AI diagnostics", () => {
+  const name = "worker-pod";
+  const namespace = "default";
+  const pod = {
+    metadata: { name, namespace, uid: "original" },
+    spec: { containers: [{ name: "worker" }] },
+    status: {
+      containerStatuses: [
+        {
+          name: "worker",
+          ready: false,
+          restartCount: 3,
+          state: { waiting: { reason: "CrashLoopBackOff" } },
+          lastState: { terminated: { reason: "Error", exitCode: 42 } },
+        },
+      ],
+    },
+  };
+
+  it("reports evidence and timing in two model turns for a crash with a denied event list", async () => {
+    const { prompts } = mockTurns([
+      { tool: { method: "diagnose", namespace, name, sinceSeconds: 300 }, text: "" },
+      { tool: null, text: "Done" },
+    ]);
+    const read = vi.fn(async (query) => {
+      if (query.resource === "events") throw { code: 403 };
+      return pod;
+    });
+    const readLogs = vi.fn(async ({ query }) => (query.previous ? "ERROR before" : "2026-01-01T12:10:00Z now"));
+    const result = await runAiChat(request, () => ({ read, readLogs }));
+    expect(prompts).toHaveLength(2);
+    const diagnostics = JSON.parse(prompts[1].split("\nTool result: ")[1].split("\n")[0]);
+    expect(diagnostics).toMatchObject({
+      container: "worker",
+      partial: true,
+      previous: { errorLines: 1 },
+      current: { sinceSeconds: 300, lines: ["now"] },
+      events: { error: expect.stringMatching(/^FORBIDDEN/) },
+    });
+    expect(result.timings).toMatchObject({
+      rounds: 2,
+      totalMs: expect.any(Number),
+      modelMs: expect.any(Number),
+      readMs: expect.any(Number),
+    });
+    expect(result.reads).toHaveLength(4);
+    expect(new Set(result.reads?.map((r) => r.readId)).size).toBe(4);
+    expect(result.reads).toContainEqual(
+      expect.objectContaining({
+        method: "logs",
+        namespace,
+        name,
+        container: "worker",
+        previous: false,
+        sinceSeconds: 300,
+        sampledNonemptyLines: 1,
+        durationMs: expect.any(Number),
+      }),
+    );
+    expect(result.reads).toContainEqual(
+      expect.objectContaining({ method: "logs", previous: true, sampledNonemptyLines: 1 }),
+    );
+    expect(prompts[1]).not.toContain('"uid":"original"');
+  });
+
+  it("rejects a recreated pod before reporting a successful diagnosis read or requesting logs", async () => {
+    const { prompts } = mockTurns([
+      { tool: { method: "pods", namespace }, text: "" },
+      { tool: { method: "diagnose", ref: "pod-1" }, text: "" },
+      { tool: null, text: "Done" },
+    ]);
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [pod] })
+      .mockResolvedValue({ ...pod, metadata: { namespace, name, uid: "replacement" } });
+    const readLogs = vi.fn();
+    const result = await runAiChat(request, () => ({ read, readLogs }));
+    expect(readLogs).not.toHaveBeenCalled();
+    expect(result.reads?.slice(1)).toMatchObject([
+      { method: "pods", namespace, name, reason: "POD_CHANGED", status: "unavailable" },
+    ]);
+    expect(prompts.at(-1)).toContain("POD_CHANGED");
+  });
+
+  it.each([
+    { ref: "pod-1" },
+    { namespace, name },
+  ])("discards logs when a listed pod is recreated using %j", async (target) => {
+    const { prompts } = mockTurns([
+      { tool: { method: "pods", namespace }, text: "" },
+      { tool: { method: "logs", ...target }, text: "" },
+      { tool: null, text: "Done" },
+    ]);
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [pod] })
+      .mockResolvedValueOnce({ metadata: { namespace, name, uid: "other" } });
+    const result = await runAiChat(request, () => ({ read, readLogs: async () => "wrong-instance-log" }));
+    expect(result.reads?.at(-1)).toMatchObject({ method: "logs", reason: "POD_CHANGED", status: "unavailable" });
+    expect(prompts.at(-1)).toContain("POD_CHANGED");
+    expect(prompts.join("")).not.toContain("wrong-instance-log");
+  });
+
+  it("checks a listed pod by exact name when RBAC permits listing and logs but denies get", async () => {
+    const { prompts } = mockTurns([
+      { tool: { method: "pods", namespace }, text: "" },
+      { tool: { method: "logs", ref: "pod-1" }, text: "" },
+      { tool: null, text: "Done" },
+    ]);
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [pod] })
+      .mockRejectedValueOnce({ code: 403 })
+      .mockResolvedValueOnce({ items: [pod] });
+    await runAiChat(request, () => ({ read, readLogs: async () => "authorized log" }));
+    expect(read.mock.calls[2][0]).toMatchObject({ namespace, fieldSelector: "metadata.name=worker-pod" });
+    expect(prompts[2]).toContain("authorized log");
+  });
+
+  it("rejects known ambiguous requests without consuming a cluster log permit", async () => {
+    const { prompts } = mockTurns([
+      { tool: { method: "pods", namespace }, text: "" },
+      { tool: { method: "logs", ref: "pod-1" }, text: "" },
+      { tool: { method: "logs", ref: "pod-1", container: "worker" }, text: "" },
+      { tool: null, text: "Done" },
+    ]);
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [{ ...pod, spec: { containers: [{ name: "worker" }, { name: "sidecar" }] } }] })
+      .mockResolvedValueOnce(pod);
+    const readLogs = vi.fn(async () => "recovered");
+    await runAiChat(request, () => ({ read, readLogs }));
+    expect(readLogs).toHaveBeenCalledOnce();
+    expect(prompts[2]).toContain("LOG_BAD_REQUEST");
+    expect(prompts[3]).toContain("recovered");
+  });
+
+  it("keeps log windows separate in the cache and rejects periods on unrelated tools", async () => {
+    const tool = { method: "logs", namespace, name };
+    const { prompts } = mockTurns([
+      {
+        tool: [
+          { ...tool, sinceSeconds: 300 },
+          { ...tool, sinceSeconds: 900 },
+          { ...tool, sinceSeconds: 300 },
+          { method: "pods", sinceSeconds: 300 },
+        ],
+        text: "",
+      },
+      { tool: null, text: "Done" },
+    ]);
+    const readLogs = vi.fn(async () => "ok");
+    const read = vi.fn();
+    await runAiChat(request, () => ({ read, readLogs }));
+    expect(readLogs).toHaveBeenCalledTimes(2);
+    expect(read).not.toHaveBeenCalled();
+    expect(prompts[1]).toContain("INVALID_QUERY");
   });
 });

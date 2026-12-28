@@ -17,8 +17,7 @@ export function startCatalogDisconnect(): () => void {
   let host: HTMLDivElement | undefined;
   let renderedDisabled: boolean | undefined;
   const style = document.createElement("style");
-  style.textContent =
-    ".power-catalog-disconnect{position:absolute;right:94px;bottom:30px;z-index:1}.power-catalog-disconnect button:disabled{opacity:.45;cursor:default}";
+  style.textContent = ".power-catalog-disconnect{position:absolute;right:94px;bottom:30px;z-index:1}";
   document.head.append(style);
   const remove = () => {
     if (!host) return;
