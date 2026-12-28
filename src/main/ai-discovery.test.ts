@@ -121,3 +121,9 @@ describe("AI API discovery", () => {
     expect(get).not.toHaveBeenCalledWith("/apis/apps/v1");
   });
 });
+
+it("reports Kubernetes failure responses returned directly by discovery", async () => {
+  await expect(
+    discoverAiResources(async () => ({ kind: "Status", status: "Failure", code: 403, message: "private-detail" })),
+  ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.not.stringContaining("private-detail") });
+});

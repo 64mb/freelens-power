@@ -31,6 +31,7 @@ function CardEditor({
 }) {
   const [title, setTitle] = useState(card?.title ?? "");
   const [url, setUrl] = useState(card?.url ?? "");
+  const [sizeMenuOpen, setSizeMenuOpen] = useState(false);
   const [size, setSize] = useState<DashboardCardSize>(card?.size ?? "m");
   const [autoRefresh, setAutoRefresh] = useState(card ? card.autoRefresh === true : true);
   const [selector, setSelector] = useState(card?.selector ?? "");
@@ -58,14 +59,26 @@ function CardEditor({
   }
 
   return (
-    <SettingsModal id={id} title={card ? "Edit card" : "Add a card"} onClose={onClose}>
+    <SettingsModal
+      id={id}
+      title={card ? "Edit card" : "Add a card"}
+      onClose={() => (sizeMenuOpen ? setSizeMenuOpen(false) : onClose())}
+    >
       <SettingsField id={`${id}-title`} label="Title">
-        <Input autoFocus id={`${id}-title`} value={title} placeholder="Website name" onChange={setTitle} />
+        <Input
+          autoFocus
+          id={`${id}-title`}
+          value={title}
+          aria-label="Title"
+          placeholder="Website name"
+          onChange={setTitle}
+        />
       </SettingsField>
       <SettingsField id={`${id}-url`} label="URL">
         <Input
           id={`${id}-url`}
           value={url}
+          aria-label="URL"
           placeholder="https://example.com"
           onChange={setUrl}
           aria-invalid={invalid}
@@ -84,16 +97,24 @@ function CardEditor({
               className="power-dashboard-selector-input"
               id={`${id}-selector`}
               value={selector}
-              onChange={setSelector}
+              onChange={(value) => {
+                setSelector(value);
+                setPickerError(false);
+              }}
+              aria-label="CSS selector (optional)"
               placeholder="main .chart"
               aria-invalid={selectorInvalid}
+              aria-describedby={selectorInvalid ? `${id}-selector-error` : undefined}
             />
             {selector && (
               <SettingsIconAction
                 material="close"
                 label="Clear selector"
                 disabled={picking}
-                onClick={() => setSelector("")}
+                onClick={() => {
+                  setSelector("");
+                  setPickerError(false);
+                }}
               />
             )}
             <SettingsIconAction
@@ -119,15 +140,24 @@ function CardEditor({
             />
           </div>
           {selectorInvalid && (
-            <div role="alert">Use at most {dashboardSelectorLimit} characters without control characters.</div>
+            <div role="alert" id={`${id}-selector-error`} style={{ color: "var(--colorError)" }}>
+              Use at most {dashboardSelectorLimit} characters without control characters.
+            </div>
           )}
-          {pickerError && <div role="alert">Could not select an element. Try again or enter a CSS selector.</div>}
+          {pickerError && (
+            <div role="alert" style={{ color: "var(--colorError)" }}>
+              Could not select an element. Try again or enter a CSS selector.
+            </div>
+          )}
         </div>
       </SettingsField>
       <SettingsField id={`${id}-size`} label="Card size">
         <Select
           id={`${id}-size`}
           aria-label="Card size"
+          menuIsOpen={sizeMenuOpen}
+          onMenuOpen={() => setSizeMenuOpen(true)}
+          onMenuClose={() => setSizeMenuOpen(false)}
           styles={{ menuPortal: (base) => ({ ...base, zIndex: 12010 }) }}
           options={sizeOptions}
           value={size}

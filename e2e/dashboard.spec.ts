@@ -75,6 +75,13 @@ async function checkDashboardScrollbars(info: TestInfo) {
     const editor = page.getByRole("dialog", { name: "Add a card" });
     await editor.getByPlaceholder("Website name", { exact: true }).fill(title);
     await editor.getByPlaceholder("https://example.com", { exact: true }).fill(url);
+    const size = editor.getByRole("combobox", { name: "Card size" });
+    await editor.locator(".Select__control").click();
+    await expect(size).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(size).toHaveAttribute("aria-expanded", "false");
+    await expect(editor.getByRole("textbox", { name: "Title" })).toHaveValue(title);
+    await expect(editor.getByRole("textbox", { name: "URL" })).toHaveValue(url);
     await editor.getByRole("button", { name: "Add card", exact: true }).click();
     await expect(editor).toHaveCount(0);
     await closePreferences();

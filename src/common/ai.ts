@@ -7,6 +7,7 @@ export const AI_READ_FAILURES = {
   NO_CLUSTER: "Open the target cluster before requesting Kubernetes data.",
   CONTEXT_CHANGED: "The cluster context changed during the request. Start a new request in the intended cluster.",
   UNKNOWN_POD_REF: "Use a ref from this question or the exact pod namespace and name.",
+  POD_CHANGED: "The pod was replaced during the read. Discard its logs and inspect the new pod in a new question.",
   INVALID_PAGE: "Use nextPage from this question with the original list filters.",
   INVALID_QUERY: "Check the object name, namespace and filters. A named namespaced object needs its namespace.",
   INVALID_LOG_QUERY: "Provide a pod ref or its exact name and namespace, and a valid container name.",
@@ -25,7 +26,19 @@ export const AI_READ_FAILURES = {
 
 export type AiReadFailure = keyof typeof AI_READ_FAILURES;
 
-export interface AiReadActivity {
+interface AiReadDetails {
+  readId?: string;
+  namespace?: string;
+  name?: string;
+  resource?: string;
+  container?: string;
+  previous?: boolean;
+  sinceSeconds?: number;
+  sampledNonemptyLines?: number;
+  durationMs?: number;
+}
+
+export interface AiReadActivity extends AiReadDetails {
   reason?: AiReadFailure;
   method: "pods" | "nodes" | "resources" | "logs" | "dashboard";
   status: "ok" | "unavailable";
@@ -55,7 +68,15 @@ export interface AiChatRequest {
   speed: AiApiServiceTier;
 }
 
+export interface AiChatTimings {
+  totalMs: number;
+  modelMs?: number;
+  readMs?: number;
+  rounds?: number;
+}
+
 export interface AiChatResponse {
+  timings?: AiChatTimings;
   references?: AiResourceReference[];
   provider?: AiProvider;
   text: string;
@@ -94,7 +115,7 @@ export type AiFailureCode =
   | "UNAVAILABLE"
   | "UNSAFE_POLICY";
 
-export interface AiReadActivityEvent {
+export interface AiReadActivityEvent extends AiReadDetails {
   reason?: AiReadFailure;
   requestId: string;
   method: AiReadActivity["method"];

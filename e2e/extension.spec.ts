@@ -1109,6 +1109,7 @@ extensionTest(
       const launcher = frame.getByRole("button", { name: "Open AI assistant", exact: true });
       await expect(launcher).toBeVisible();
       await expect(launcher).toHaveCSS("height", "38px");
+      await expect(launcher).toHaveCSS("border-radius", "6px");
       const card = await pods.boundingBox();
       const launcherBox = await launcher.boundingBox();
       expect(card).toBeTruthy();

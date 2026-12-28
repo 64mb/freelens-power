@@ -92,6 +92,7 @@ it("keeps invalid label input recoverable and cancel never applies changes", asy
   render(<ClusterIconsPage />);
   fireEvent.click(await screen.findByRole("button", { name: /North Studio/ }));
   fireEvent.change(screen.getByLabelText("Label"), { target: { value: "👩‍💻" } });
+  expect(screen.getByLabelText("Label").getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
   expect(screen.getByRole("alert").textContent).toContain("three visible characters");
   expect((screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Label"), { target: { value: "OK" } });

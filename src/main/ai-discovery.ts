@@ -44,7 +44,9 @@ export async function discoverAiResources(
   const read = async (path: string) => {
     signal?.throwIfAborted();
     try {
-      return object(await get(path));
+      const response = object(await get(path));
+      if (response.kind === "Status" && response.status === "Failure") throw nativeReadError(response);
+      return response;
     } catch (error) {
       signal?.throwIfAborted();
       failures.push(nativeReadError(error));

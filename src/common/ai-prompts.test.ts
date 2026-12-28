@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  aiWorkspacePrompt,
   DEFAULT_AI_CLUSTER_PROMPT,
   DEFAULT_AI_SYSTEM_PROMPT,
   LEGACY_AI_CLUSTER_PROMPT,
@@ -8,6 +9,7 @@ import {
   PREVIOUS_AI_SYSTEM_PROMPT,
   PREVIOUS_CONCISE_AI_CLUSTER_PROMPT,
   PREVIOUS_CONCISE_AI_SYSTEM_PROMPT,
+  PREVIOUS_SEVERITY_AI_SYSTEM_PROMPT,
   upgradeBundledAiPrompt,
 } from "./ai-prompts";
 
@@ -66,4 +68,25 @@ it("upgrades the concise bundled prompts to evidence-based severity markers with
   expect(upgradeBundledAiPrompt(PREVIOUS_CONCISE_AI_CLUSTER_PROMPT, "systemPrompt")).toBe(
     PREVIOUS_CONCISE_AI_CLUSTER_PROMPT,
   );
+});
+
+it("replaces inventory-first guidance only in the exact bundled system prompt", () => {
+  const previous = PREVIOUS_SEVERITY_AI_SYSTEM_PROMPT;
+  expect(previous).toContain("Start with inventory");
+  expect(upgradeBundledAiPrompt(previous, "systemPrompt")).toBe(DEFAULT_AI_SYSTEM_PROMPT);
+  expect(upgradeBundledAiPrompt(previous, "clusterPrompt")).toBe(previous);
+  const customized = `${previous}\nKeep my format`;
+  expect(upgradeBundledAiPrompt(customized, "systemPrompt")).toBe(customized);
+  expect(DEFAULT_AI_SYSTEM_PROMPT).not.toContain("Start with inventory");
+  for (const method of ["diagnose", "compare", "sinceSeconds"]) expect(DEFAULT_AI_SYSTEM_PROMPT).toContain(method);
+});
+
+it("keeps live diagnostics distinct from saved capture SQL and dashboard reads", () => {
+  const logs = aiWorkspacePrompt("power-logs", true);
+  expect(logs).toContain("Never use live reads to infer captured rows");
+  expect(logs).toContain("SELECT MAX(timestamp) FROM logs");
+  expect(logs).toContain("Draft queries only");
+  expect(aiWorkspacePrompt("power-logs", false)).toBe("");
+  expect(aiWorkspacePrompt("dashboard", false)).toContain("dashboard read tool");
+  expect(aiWorkspacePrompt("dashboard", true)).toBe("");
 });

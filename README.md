@@ -56,7 +56,8 @@ Real extension components with synthetic websites, prompts, conversations, and d
 - 🔗 **Resource relationships:** Service graphs connecting Ingress and Gateway API routes to pods, endpoints, owners, and nodes
 - 🔎 **Fast resource search:** double Shift, local metadata indexing, type/namespace filters, typo matching, resource links, and explicit AI attachments
 - 🗄️ **Local metric history:** optional SQLite storage, seven-day history within 100 MiB, aggregated ranges, and visible collection gaps
-- 🤖 **AI assistant:** Codex, Claude, Pi, or OpenAI API, cluster and dashboard chats, attachments, read-only discovery, filtered pod and event searches, and current or previous container logs
+- 🤖 **AI assistant** with Codex, Claude, Pi or OpenAI API, cluster and dashboard chats, attachments, read-only discovery, filtered pod and event searches, expandable read details and response timings
+- 🔍 **AI diagnostics** for CrashLoopBackOff, current and previous container logs, 5/15/60-minute samples and comparisons across up to three Deployment replicas
 - 🛡️ **Read-only UI:** hides common mutation actions without changing Kubernetes permissions
 - 🪟 **Interface:** reclaims the bottom status bar space; the master switch restores the native interface and preserves settings
 - ⚙️ **Settings:** native switches, compact dashboard editors, and JSON backup/restore of cards and prompt shortcuts

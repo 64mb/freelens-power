@@ -36,6 +36,7 @@ const read = (method = "pods") => ({
   kind: null,
   container: null,
   previous: null,
+  sinceSeconds: null,
   labelSelector: null,
   fieldSelector: null,
   page: null,
@@ -593,11 +594,16 @@ it("preserves an explicitly selected API reasoning effort", async () => {
 vi.mock("@freelensapp/extensions", () => ({ Main: { Util: { fetch: mocks.fetch } } }));
 
 it("accepts a strict previous-container read and rejects unrecognized function arguments", async () => {
-  const args = { ...read("logs"), container: "worker", previous: true, ref: "pod-1" };
+  const args = { ...read("logs"), container: "worker", previous: true, ref: "pod-1", sinceSeconds: 300 };
   const request = { ...call("logs"), arguments: JSON.stringify(args) };
   mocks.fetch.mockResolvedValueOnce(reply([request]));
   expect(JSON.parse(await session().next(false)).tool).toEqual([args]);
-  for (const extra of [{ previous: "true" }, { url: "https://example.invalid" }, { container: 123 }]) {
+  for (const extra of [
+    { sinceSeconds: "300" },
+    { previous: "true" },
+    { url: "https://example.invalid" },
+    { container: 123 },
+  ]) {
     mocks.fetch.mockResolvedValueOnce(reply([{ ...request, arguments: JSON.stringify({ ...args, ...extra }) }]));
     await expect(session().next(false)).rejects.toThrow("invalid response");
   }

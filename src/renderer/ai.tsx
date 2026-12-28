@@ -6,7 +6,6 @@ import {
   AI_CHAT_CHANNEL,
   AI_PROGRESS_CHANNEL,
   AI_READ_ACTIVITY_CHANNEL,
-  AI_READ_FAILURES,
   type AiProgressEvent,
   type AiReadActivityEvent,
 } from "../common/ai";
@@ -31,6 +30,13 @@ import { AiIcon, AiPinIcon } from "./ai-icon";
 import { isPowerLogsWorkspace } from "./ai-logs-sql";
 import { AiMessageContent } from "./ai-message";
 import { AiProviderIcon } from "./ai-provider-icon";
+import {
+  AiReadSummary,
+  type AnswerActivity,
+  normalizeReadActivity,
+  normalizeTimings,
+  type ReadActivity,
+} from "./ai-read-summary";
 import { AiResizeHandle, clampAiPanelWidth, DEFAULT_AI_PANEL_WIDTH } from "./ai-resize";
 import { AiStarterPrompts } from "./ai-shortcuts";
 import {
@@ -42,42 +48,6 @@ import {
 import { ipcRenderer } from "./ipc";
 import { NativeTooltip } from "./native-tooltip";
 import { renderIntoContainer, unmountContainer } from "./react-roots";
-
-type ReadActivity = Omit<AiReadActivityEvent, "requestId">;
-
-function normalizeReadActivity(value: unknown, live = false): ReadActivity | undefined {
-  if (!value || typeof value !== "object") return;
-  const { method, status, reason } = value as ReadActivity;
-  if (!["pods", "nodes", "resources", "logs", "dashboard"].includes(method)) return;
-  if (status !== "ok" && status !== "unavailable" && !(live && status === "reading")) return;
-  if (status === "unavailable" && typeof reason === "string" && Object.hasOwn(AI_READ_FAILURES, reason))
-    return { method, status, reason };
-  return { method, status };
-}
-
-function ReadActivityLabel({ read }: { read: ReadActivity }) {
-  const { method, status, reason } = read;
-  const detail = reason
-    ? reason
-        .replace(/^(LOG_|READ_)/, "")
-        .toLowerCase()
-        .replaceAll("_", " ")
-    : status === "ok"
-      ? "read"
-      : status;
-  const label = `${method} · ${detail}`;
-  return (
-    <NativeTooltip title={reason ? AI_READ_FAILURES[reason] : label}>
-      <span data-method={method} data-status={status} style={{ marginRight: 10 }}>
-        <AiIcon
-          material={status === "reading" ? "sync" : status === "ok" ? "check_circle_outline" : "info_outline"}
-          size={13}
-        />
-        {label}
-      </span>
-    </NativeTooltip>
-  );
-}
 
 export interface AiScreenContext {
   clusterId?: string;
@@ -209,7 +179,16 @@ const styles = `
 @keyframes power-ai-spin { to { transform: rotate(360deg); } }
 @keyframes power-ai-dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 body:has(.AddRemoveButtons .remove-button:not([data-freelens-power-read-only])) .power-ai-launcher { display: none; }
-.power-ai-read-activity > span { display: inline-flex; align-items: center; gap: 4px; }
+.power-ai-read-activity { font-size: 12px; color: var(--textColorSecondary); margin-top: 12px; padding-top: 9px; border-top: 1px solid var(--borderFaintColor); line-height: 1.5; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.power-ai-read-activity summary { cursor: pointer; }
+.power-ai-read-activity[open] summary { margin-bottom: 6px; }
+.power-ai-read-activity summary:hover, .power-ai-read-activity[open] summary, .power-ai-read-target { color: var(--textColorAccent); }
+.power-ai-read-activity [data-method] { display: grid; grid-template-columns: 15px minmax(0, 1fr) max-content; column-gap: 7px; align-items: start; margin-top: 8px; }
+.power-ai-read-activity .Icon { margin-top: 2px; }
+.power-ai-read-activity [data-status="ok"] .Icon { color: var(--colorOk, var(--textColorSecondary)); }
+.power-ai-read-activity [data-status="unavailable"] .Icon { color: var(--colorWarning, var(--colorError)); }
+.power-ai-read-context { display: block; }
+.power-ai-read-duration { white-space: nowrap; text-align: right; }
 .power-ai-read-activity [data-status="reading"] .Icon { animation: power-ai-spin 1.2s linear infinite; }
 .power-ai-starters .Button::before { position: absolute; }
 .power-ai-starters .Icon { margin: 0; padding: 0; flex-shrink: 0; }
@@ -219,18 +198,14 @@ body:has(.AddRemoveButtons .remove-button:not([data-freelens-power-read-only])) 
 .power-ai-dots > span:nth-child(3) { animation-delay: .3s; }
 @media (prefers-reduced-motion: reduce) { .power-ai-read-activity [data-status="reading"] .Icon, .power-ai-dots > span { animation: none; } }
 @keyframes power-ai-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
-:root .power-ai-launcher { position: fixed; bottom: 16px; left: auto; right: 16px; z-index: 100; display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 0; box-sizing: border-box; height: 38px; border: 1px solid var(--primary, #5896ff); border-radius: 24px; padding: 0 13px; background: var(--contentColor, #242424); color: var(--textColorAccent); box-shadow: 0 3px 12px #0003; font: inherit; font-size: 12px; font-weight: 500; line-height: 1; cursor: pointer; transition: opacity 180ms ease, background-color 140ms ease, box-shadow 140ms ease, transform 180ms ease; }
+:root .power-ai-launcher { position: fixed; bottom: 16px; left: auto; right: 16px; z-index: 100; display: inline-flex; gap: 6px; padding: 0 12px; font: inherit; font-size: 12px; font-weight: 500; line-height: 1; }
 .power-ai-overview-actions { position: relative; z-index: 5; height: 0; min-height: 0; flex: 0 0 0; pointer-events: none; }
 .power-ai-overview-actions + [data-testid="cluster-overview-page"] [data-monitoring-summaries] { --power-monitoring-summary-top: 56px; }
-.power-ai-overview-actions button { transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease; position: absolute; top: 12px; right: 12px; pointer-events: auto; box-shadow: 0 2px 8px #0002; display: inline-flex; flex: 0 0 auto; width: auto; align-items: center; gap: 6px; min-height: 32px; padding: 6px 12px; font: inherit; font-size: 12px; border: 1px solid var(--borderFaintColor); border-radius: 10px; color: var(--textColorPrimary); background: var(--contentColor); cursor: pointer; }
+.power-ai-overview-actions button { transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease; position: absolute; top: 12px; right: 12px; pointer-events: auto; box-shadow: none; display: inline-flex; flex: 0 0 auto; width: auto; align-items: center; gap: 6px; min-height: 32px; padding: 6px 12px; font: inherit; font-size: 12px; border: 1px solid var(--borderFaintColor); border-radius: 6px; color: var(--textColorPrimary); background: var(--contentColor); cursor: pointer; }
 .power-ai-overview-actions button:hover { border-color: var(--primary); color: var(--textColorAccent); background: var(--contentColor); }
 .power-ai-overview-actions button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .power-ai-launcher.power-ai-launcher-hidden { opacity: 0; transform: translateY(8px); pointer-events: none; }
 .power-ai-launcher .Icon { color: inherit; }
-:root .power-ai-launcher:hover { background: color-mix(in srgb, var(--contentColor, #242424) 92%, var(--primary, #5896ff) 8%); box-shadow: 0 4px 12px #0003; }
-.power-ai-launcher:active { box-shadow: 0 2px 6px #0002; }
-@media (prefers-reduced-motion: reduce) { :root .power-ai-launcher { transition: none; } .power-ai-launcher:hover, .power-ai-launcher:active { transform: none; } }
-.power-ai-launcher:focus-visible { outline: 2px solid var(--primary, #5896ff); outline-offset: 3px; }
 .power-ai-panel { position: fixed; right: 0; top: 0; bottom: 0; width: min(560px, 100vw); z-index: 10001; display: flex; flex-direction: column; background: var(--contentColor, #242424); color: var(--textColorAccent, white); animation: power-ai-enter 160ms ease-out; border-left: 1px solid var(--borderFaintColor); box-shadow: -4px 0 24px #0004; }
 .power-ai-resize-handle { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; z-index: 2; cursor: col-resize; touch-action: none; }
 .power-ai-resize-handle:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
@@ -347,7 +322,17 @@ body:has(.AddRemoveButtons .remove-button:not([data-freelens-power-read-only])) 
 `;
 
 const AiHistory = observer(
-  ({ messages, clusterId, onOpened }: { messages: AiMessage[]; clusterId?: string; onOpened: () => void }) => (
+  ({
+    messages,
+    activity,
+    clusterId,
+    onOpened,
+  }: {
+    messages: AiMessage[];
+    activity: Record<number, AnswerActivity>;
+    clusterId?: string;
+    onOpened: () => void;
+  }) => (
     <>
       {messages.map((message, index) => (
         <div className={`power-ai-message power-ai-message-${message.role}`} key={index}>
@@ -382,6 +367,7 @@ const AiHistory = observer(
               onOpened={onOpened}
             />
           )}
+          {message.role === "assistant" && activity[index] && <AiReadSummary {...activity[index]} />}
         </div>
       ))}
     </>
@@ -510,6 +496,7 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
     });
   };
   const requestDrafts = useRef(new Map<string, { previous: AiMessage[]; draft: string }>());
+  const [answerActivity, setAnswerActivity] = useConversationState<Record<number, AnswerActivity>>(key, {});
   const [readActivity, setActivity] = useConversationState<ReadActivity[]>(key, []);
   const clusterReview = useRef<() => void>(() => {});
   const messagesElement = useRef<HTMLDivElement>(null);
@@ -563,7 +550,12 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
       if (!requestKey) return;
       const read = normalizeReadActivity(entry, true);
       if (!read) return;
-      setActivity((previous) => [...previous.filter((item) => item.method !== read.method), read], requestKey);
+      setActivity((previous) => {
+        const index = previous.findIndex((item) =>
+          read.readId ? item.readId === read.readId : !item.readId && item.method === read.method,
+        );
+        return index < 0 ? [...previous, read] : previous.with(index, read);
+      }, requestKey);
     };
     const onProgress = (_event: unknown, value: unknown) => {
       if (!value || typeof value !== "object") return;
@@ -938,11 +930,16 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
       if (!response || typeof response.text !== "string") throw new Error("Invalid response");
       setFinding((current) => (current === activeFinding ? undefined : current));
       setTerminalAttachment((current) => (current === sentTerminal ? undefined : current));
-      setActivity(
-        Array.isArray(response.reads)
-          ? response.reads.flatMap((read: unknown) => normalizeReadActivity(read) ?? []).slice(0, 6)
-          : [],
-      );
+      setActivity([]);
+      setAnswerActivity((previous) => ({
+        ...previous,
+        [next.length]: {
+          reads: Array.isArray(response.reads)
+            ? response.reads.flatMap((read: unknown) => normalizeReadActivity(read) ?? [])
+            : [],
+          timings: normalizeTimings(response.timings),
+        },
+      }));
       preferences.setMessages(key, [
         ...next,
         {
@@ -1110,6 +1107,7 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
                   preferences.setMessages(key, []);
                   setStopped((keys) => keys.filter((entry) => entry !== key));
                   setActivity([]);
+                  setAnswerActivity({});
                   setError("");
                 }}
               >
@@ -1185,17 +1183,13 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
                 )}
               </div>
             )}
-            <AiHistory messages={messages} clusterId={context.clusterId} onOpened={closeHistory} />
-            {readActivity.length > 0 && (
-              <div
-                className="power-ai-read-activity"
-                style={{ fontSize: 11, color: "var(--textColorSecondary)", margin: "8px 16px" }}
-              >
-                {readActivity.map((read, index) => (
-                  <ReadActivityLabel key={index} read={read} />
-                ))}
-              </div>
-            )}
+            <AiHistory
+              messages={messages}
+              activity={answerActivity}
+              clusterId={context.clusterId}
+              onOpened={closeHistory}
+            />
+            {readActivity.length > 0 && <AiReadSummary reads={readActivity} />}
             {busy && currentProgress?.text && (
               <div className="power-ai-message power-ai-message-assistant power-ai-partial-answer">
                 <AiMessageContent text={currentProgress.text} />

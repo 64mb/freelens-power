@@ -17,6 +17,10 @@ export const AiShortcutsPreferences = observer(({ disabled = false }: { disabled
     setEditing({ ...shortcut });
     setError("");
   };
+  const update = (patch: Partial<AiShortcut>) => {
+    setEditing((current) => current && { ...current, ...patch });
+    setError("");
+  };
   const close = () => {
     setEditing(null);
     setError("");
@@ -74,7 +78,7 @@ export const AiShortcutsPreferences = observer(({ disabled = false }: { disabled
               placeholder="Label"
               value={editing.label}
               maxLength={80}
-              onChange={(label) => setEditing({ ...editing, label })}
+              onChange={(label) => update({ label })}
             />
           </SettingsField>
           <SettingsField id="power-ai-shortcut-command" label="Command">
@@ -84,7 +88,7 @@ export const AiShortcutsPreferences = observer(({ disabled = false }: { disabled
               placeholder="/command"
               value={editing.command}
               maxLength={33}
-              onChange={(command) => setEditing({ ...editing, command })}
+              onChange={(command) => update({ command })}
             />
           </SettingsField>
           <div>
@@ -96,11 +100,15 @@ export const AiShortcutsPreferences = observer(({ disabled = false }: { disabled
               placeholder="Prompt"
               value={editing.prompt}
               maxLength={10000}
-              onChange={(event) => setEditing({ ...editing, prompt: event.target.value })}
+              onChange={(event) => update({ prompt: event.target.value })}
               style={{ marginTop: 8 }}
             />
           </div>
-          {error && <div role="alert">{error}</div>}
+          {error && (
+            <div role="alert" style={{ color: "var(--colorError)" }}>
+              {error}
+            </div>
+          )}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
             <Button label="Cancel" onClick={close} />
             <Button

@@ -547,6 +547,92 @@ describe("AI chat", () => {
     act(() => listener({}, { requestId: request.requestId, method: "nodes", status: "reading" }));
     expect(document.querySelector('[data-method="nodes"]')).toBeNull();
   });
+  it("tracks parallel reads by ID and keeps diagnostics with each answer only in this session", async () => {
+    const request = Promise.withResolvers<unknown>();
+    mocks.invoke.mockReturnValueOnce(request.promise);
+    window.history.replaceState({}, "", "/overview");
+    stop = startAiChat(() => true);
+    fireEvent.click(screen.getByLabelText("Open AI assistant"));
+    const ask = (value: string) => {
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    };
+    ask("Compare logs");
+    const { requestId } = mocks.invoke.mock.calls[0][1] as { requestId: string };
+    const listener = mocks.on.mock.calls
+      .filter(([channel]) => channel === "freelens-power:ai-read-activity")
+      .at(-1)?.[1];
+    const pod = { method: "logs", namespace: "demo", name: "worker", container: "app", sinceSeconds: 300 };
+    const current = { ...pod, previous: false, readId: "a" };
+    const previous = { ...pod, previous: true, readId: "b" };
+    act(() => {
+      listener({}, { requestId, ...current, status: "reading" });
+      listener({}, { requestId, ...previous, status: "reading" });
+      listener({}, { requestId, ...previous, status: "unavailable", reason: "FORBIDDEN" });
+    });
+    expect(screen.getByText("2 reads · 1 in progress · 1 unavailable")).toBeTruthy();
+    await act(async () =>
+      request.resolve({
+        text: "Summary",
+        timings: { totalMs: 1250, modelMs: 1200, readMs: 50, rounds: 2 },
+        reads: [
+          { ...current, status: "ok", sampledNonemptyLines: 0, durationMs: 50 },
+          { ...previous, status: "unavailable", reason: "FORBIDDEN", durationMs: -10, resource: "unsafe detail" },
+        ],
+      }),
+    );
+    const summary = screen.getByText("2 reads · 1 unavailable · 1.3 s total");
+    expect(summary.closest("details")?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(summary.closest("details")?.open).toBe(true);
+    expect(screen.getByText("Model 1.2 s · Reads 50 ms · 2 rounds")).toBeTruthy();
+    expect(screen.getByText("Namespace · demo")).toBeTruthy();
+    expect(screen.getByText("logs · read · worker")).toBeTruthy();
+    expect(screen.getByText("container app · current · last 5 min · 0 nonempty lines sampled")).toBeTruthy();
+    expect(screen.getByText("50 ms")).toBeTruthy();
+    expect(screen.getByText("logs · forbidden · worker")).toBeTruthy();
+    expect(screen.getByText("container app · previous · last 5 min")).toBeTruthy();
+    expect(screen.queryByText("-10 ms")).toBeNull();
+    mocks.invoke.mockResolvedValueOnce({ text: "Next answer", timings: { totalMs: 150 } });
+    await act(async () => ask("Continue"));
+    expect(screen.getByText("150 ms total")).toBeTruthy();
+    expect(summary.closest(".power-ai-message")?.textContent).toContain("Summary");
+    expect(JSON.stringify(mocks.preferences.conversations)).not.toContain("worker");
+    expect(JSON.stringify(mocks.invoke.mock.calls[1])).not.toContain("worker");
+    fireEvent.click(screen.getByLabelText("New chat"));
+    expect(document.querySelector(".power-ai-read-activity")).toBeNull();
+  });
+
+  it("distinguishes namespaces and reveals only clipped details when expanded", async () => {
+    mocks.invoke.mockResolvedValueOnce({
+      text: "Results",
+      reads: ["demo", "default"].map((namespace) => ({ method: "pods", status: "ok", namespace, name: "worker" })),
+    });
+    window.history.replaceState({}, "", "/overview");
+    stop = startAiChat(() => true);
+    fireEvent.click(screen.getByLabelText("Open AI assistant"));
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Inspect both pods" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send" })));
+    expect(screen.getByText("pods · read · demo/worker")).toBeTruthy();
+    expect(screen.getByText("pods · read · default/worker")).toBeTruthy();
+    const summary = screen.getByText("2 reads");
+    const details = summary.closest("details")!;
+    const messages = summary.closest<HTMLElement>(".power-ai-messages")!;
+    vi.spyOn(messages, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 320, 300));
+    const bounds = vi.spyOn(details, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 300, 320, 160));
+    messages.scrollTop = 20;
+    fireEvent.click(summary);
+    await waitFor(() => expect(messages.scrollTop).toBe(92));
+    fireEvent.click(summary);
+    await waitFor(() => expect(details.open).toBe(false));
+    expect(messages.scrollTop).toBe(92);
+    bounds.mockReturnValue(new DOMRect(0, 120, 320, 160));
+    bounds.mockClear();
+    fireEvent.click(summary);
+    await waitFor(() => expect(bounds).toHaveBeenCalled());
+    expect(messages.scrollTop).toBe(92);
+  });
+
   it("keeps progress and partial answers while hidden and ignores stale request events", async () => {
     let finish: (response: { text: string }) => void = () => {};
     mocks.invoke.mockImplementationOnce(

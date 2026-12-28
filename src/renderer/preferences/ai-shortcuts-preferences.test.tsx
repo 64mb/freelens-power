@@ -82,6 +82,8 @@ describe("AI shortcut controls", () => {
     fireEvent.change(screen.getByLabelText("Shortcut label"), { target: { value: "Cluster health" } });
     fireEvent.click(screen.getByText("Save shortcut"));
     expect(screen.getByRole("alert").textContent).toContain("unique command");
+    fireEvent.change(screen.getByLabelText("Shortcut command"), { target: { value: "health-check" } });
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(mocks.preferences.upsertShortcut).toHaveBeenCalledWith(
       expect.objectContaining({ id: "health", label: "Cluster health" }),
     );
