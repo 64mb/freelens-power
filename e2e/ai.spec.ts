@@ -60,8 +60,8 @@ async function configureCli(session: FreelensSession, provider: Provider) {
   } else {
     // limit executable lookup to the fixture even when a real CLI is installed
     const bin = join(session.profile, "bin");
-    await mkdir(bin);
-    await symlink(process.execPath, join(bin, "node"));
+    await mkdir(bin, { recursive: true });
+    if (!existsSync(join(bin, "node"))) await symlink(process.execPath, join(bin, "node"));
     await copyFile(new URL("./ai-cli.cjs", import.meta.url), join(bin, provider));
     await chmod(join(bin, provider), 0o700);
     env.PATH = bin;
@@ -152,6 +152,59 @@ for (const provider of providers) {
         await activity.screenshot({ path: info.outputPath("ai-read-details.png"), animations: "disabled" });
       }
     }
+  });
+}
+
+if (!live) {
+  test("AI chat remembers unsupported resource types across follow-ups with scripted Codex", async ({
+    session,
+  }, info) => {
+    await session.start(info);
+    await prepareChat(session, "codex");
+    await session.install(info);
+    const openChat = async () => {
+      const frame = await session.cluster(info);
+      await configureCli(session, "codex");
+      await frame.getByRole("button", { name: "Open AI assistant", exact: true }).click();
+      return frame.getByRole("complementary", { name: "AI assistant" });
+    };
+    let panel = await openChat();
+    const answers = () => panel.locator(".power-ai-message-assistant:not(.power-ai-partial-answer)");
+    const ask = async (question: string, expected: string) => {
+      const index = await answers().count();
+      await panel.getByLabel("Message", { exact: true }).fill(question);
+      await panel.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(answers().nth(index).locator(".power-ai-markdown")).toHaveText(expected, { timeout: 45000 });
+    };
+
+    await ask("Probe unsupported access", "The read failed.");
+    const activity = panel.locator(".power-ai-read-activity");
+    await activity.locator("summary").click();
+    await expect(activity.locator('[data-method="resources"][data-status="ok"]')).toContainText("ingresses/default");
+    const failure = activity.locator('[data-method="resources"][data-status="unavailable"]');
+    await expect(failure).toBeVisible();
+    for (const value of ["widgets.example.com", "example.com/v1", "Widget"]) await expect(failure).toContainText(value);
+    await expect(failure).not.toContainText(/namespace|selector|metadata.name|hidden-example|private-example/i);
+    await expect.poll(() => activity.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await session.window.mouse.move(2, 2);
+    await activity.screenshot({ path: info.outputPath("ai-read-unsupported.png"), animations: "disabled" });
+
+    await ask("Why did it fail?", "Unsupported type.");
+    if (process.env.E2E_LANE === "extended") {
+      await session.close(info, false);
+      await session.start(info);
+      panel = await openChat();
+      await expect(answers()).toHaveCount(2);
+      await panel.getByText("1 unsupported request", { exact: true }).click();
+      await expect(panel.locator('[data-status="unavailable"]')).toContainText("widgets.example.com");
+    }
+    await ask("Which type?", "widgets.example.com example.com/v1 Widget");
+    await panel
+      .locator(".power-ai-messages")
+      .screenshot({ path: info.outputPath("ai-read-followup.png"), animations: "disabled" });
+    await panel.getByRole("button", { name: "New chat", exact: true }).click();
+    await expect(answers()).toHaveCount(0);
+    await ask("Which type?", "No prior reads.");
   });
 }
 

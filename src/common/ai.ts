@@ -1,4 +1,5 @@
 import type { AiResourceReference } from "./ai-extras";
+import type { AiUnsupportedResource } from "./ai-unsupported-resources";
 
 export type AiProvider = "codex" | "codex-api" | "claude" | "pi";
 export type AiApiServiceTier = "default" | "fast" | "ultrafast";
@@ -27,6 +28,7 @@ export const AI_READ_FAILURES = {
 export type AiReadFailure = keyof typeof AI_READ_FAILURES;
 
 interface AiReadDetails {
+  unsupportedResource?: AiUnsupportedResource;
   readId?: string;
   namespace?: string;
   name?: string;
@@ -47,6 +49,7 @@ export interface AiReadActivity extends AiReadDetails {
 export interface AiChatMessage {
   role: "user" | "assistant";
   text: string;
+  unsupportedResources?: AiUnsupportedResource[];
 }
 
 export interface AiChatRequest {

@@ -267,6 +267,56 @@ it("bounds arguments and text deltas and preserves a completed answer when the s
   expect(JSON.parse(mocks.fetch.mock.calls[2][1].body).service_tier).toBe("ultrafast");
 });
 
+it("keeps a rejected type distinct from a successful read through two API follow-ups", async () => {
+  const type = { resource: "widgets.example.com", apiVersion: "example.com/v1", kind: "Widget" };
+  const args = {
+    ...read("resources"),
+    ...type,
+    namespace: "private-example",
+    fieldSelector: "metadata.name=private-name",
+  };
+  mocks.fetch
+    .mockResolvedValueOnce(
+      reply([{ ...call("unknown", "resources"), arguments: JSON.stringify(args) }, call("nodes", "nodes")]),
+    )
+    .mockResolvedValueOnce(reply([message("One read failed")]))
+    .mockResolvedValueOnce(reply([message("An unsupported type")]))
+    .mockResolvedValueOnce(reply([message("Widget")]));
+  const readCluster = vi.fn().mockResolvedValue({ items: [] });
+  const resolve = () => ({ read: readCluster });
+  const options = {
+    provider: "codex-api" as const,
+    apiWebSocket: false,
+    model: "",
+    speed: "default" as const,
+    context: { clusterId: "example-cluster" },
+  };
+  const question = { role: "user" as const, text: "Check resources" };
+  const result = await runAiChat({ ...options, messages: [question] }, resolve);
+  const failure = result.reads?.[0]?.unsupportedResource;
+  expect(failure).toEqual({ issue: "unknownType", ...type });
+  const withPrivateFields = { ...failure!, namespace: args.namespace, fieldSelector: args.fieldSelector };
+  const answer = { role: "assistant" as const, text: result.text, unsupportedResources: [withPrivateFields] };
+  const messages = [question, answer, { role: "user" as const, text: "What happened?" }];
+  const explanation = await runAiChat({ ...options, messages }, resolve);
+  await runAiChat(
+    {
+      ...options,
+      messages: [...messages, { role: "assistant", text: explanation.text }, { role: "user", text: "Which type?" }],
+    },
+    resolve,
+  );
+  for (const [, options] of mocks.fetch.mock.calls.slice(2)) {
+    const prompt = JSON.parse(options.body).input[0].content;
+    const history = JSON.parse(prompt.split("\nConversation: ")[1].split("\n")[0]);
+    expect(history.messages[1].unsupportedResources).toEqual([failure]);
+    expect(prompt).not.toContain("private-");
+    expect(prompt).toContain("without repeating the read");
+  }
+  expect(readCluster).toHaveBeenCalledOnce();
+  expect(mocks.fetch).toHaveBeenCalledTimes(4);
+});
+
 it("routes parallel native reads through the existing broker, preserving final text and read activity", async () => {
   mocks.fetch
     .mockReset()

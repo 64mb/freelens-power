@@ -1,6 +1,6 @@
 {
   "name": "@64mb/freelens-power",
-  "version": "2.26.0",
+  "version": "2.26.1",
   "description": "Power tools for Freelens Kubernetes IDE",
   "main": "dist/main.js",
   "renderer": "dist/renderer.js",
@@ -42,6 +42,7 @@
     "clean:all": "pnpm \"/^clean:(node_modules|out|tgz)\\$/\"",
     "dev": "pnpm \"/^dev:(renderer|main|preload)\\$/\"",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
+    "test:e2e:headless": "node e2e/headless.ts",
     "test:e2e:provision": "node e2e/provision.mjs",
     "type:check:e2e": "tsc -p e2e/tsconfig.json",
     "test:packaging": "pnpm build && node --test build/power-logs-assets.test.mjs",

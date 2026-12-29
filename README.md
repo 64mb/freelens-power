@@ -85,7 +85,7 @@ pnpm lint:check
 pnpm pack
 ```
 
-Use `pnpm dev` to rebuild on changes, then reinstall the package.
+Use `pnpm dev` to rebuild on changes. On macOS, run [headless UI tests](e2e/README.md#headless-tests-from-macos) with `pnpm test:e2e:headless` in Docker to keep desktop Freelens and its profile untouched.
 
 ## CI and releases
 

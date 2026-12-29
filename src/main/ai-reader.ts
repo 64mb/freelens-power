@@ -1,3 +1,4 @@
+import { normalizeUnsupportedResource } from "../common/ai-unsupported-resources";
 import { runAiDiagnostics } from "./ai-diagnostics";
 import { aiLogQuery, summarizeAiLogs } from "./ai-logs";
 import { AiReadError, nativeReadError } from "./ai-read-errors";
@@ -57,7 +58,7 @@ function readResource(
           return connection.readLogs(aiLogQuery(request), controller.signal);
         }
         if (request.method === "resources" && request.resource === "discovery") {
-          if (!connection.discover) throw new AiUnsupportedResourceError();
+          if (!connection.discover) throw new AiUnsupportedResourceError("discoveryUnavailable");
           return connection.discover(controller.signal);
         }
         if (!query) throw new AiReadError("INVALID_QUERY");
@@ -190,12 +191,26 @@ export function createAiReader(
     const failed = (error: unknown): Evidence => {
       signal?.throwIfAborted();
       const failure = error instanceof AiReadError ? error : new AiReadError("READ_UNAVAILABLE");
+      if (failure instanceof AiUnsupportedResourceError) {
+        details.unsupportedResource = normalizeUnsupportedResource({
+          issue: failure.issue,
+          method,
+          resource: method === "resources" ? requested.resource : method,
+          apiVersion: requested.apiVersion,
+          kind: requested.kind,
+        });
+      }
       if (["pods", "nodes", "resources", "logs", "dashboard"].includes(method)) {
         if (!reading) begin();
         if (failure.code !== "READ_UNAVAILABLE") details.reason = failure.code;
         finish("unavailable");
       }
-      return { result: { error: failure.message } };
+      return {
+        result: {
+          error: failure.message,
+          ...(details.unsupportedResource ? { unsupportedResource: details.unsupportedResource } : {}),
+        },
+      };
     };
     const collect = async (key: string, load: () => Promise<Evidence>): Promise<Evidence> => {
       const existing = cachedReads.get(key);

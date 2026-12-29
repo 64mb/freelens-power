@@ -10,14 +10,13 @@ import {
   PI_REASONING_EFFORTS,
 } from "../ai-models";
 import { DEFAULT_AI_CLUSTER_PROMPT, DEFAULT_AI_SYSTEM_PROMPT, upgradeBundledAiPrompt } from "../ai-prompts";
+import { normalizeUnsupportedResources } from "../ai-unsupported-resources";
 
-import type { AiApiServiceTier, AiProvider } from "../ai";
+import type { AiApiServiceTier, AiChatMessage, AiProvider } from "../ai";
 
-export interface AiMessage {
+export interface AiMessage extends AiChatMessage {
   attachments?: AiAttachmentReceipt[];
   references?: AiResourceReference[];
-  role: "user" | "assistant";
-  text: string;
   provider?: AiProvider;
 }
 export interface AiPreferencesModel {
@@ -187,17 +186,22 @@ export class AiPreferencesStore extends Common.Store.ExtensionStore<AiPreference
   setMessages(key: string, messages: AiMessage[]): void {
     this.conversations = {
       ...this.conversations,
-      [key]: messages.map(({ role, text, provider, references, attachments }) => ({
-        role,
-        text,
-        ...(role === "user" && normalizeAiAttachmentReceipts(attachments).length
-          ? { attachments: normalizeAiAttachmentReceipts(attachments) }
-          : {}),
-        ...(provider === "claude" || provider === "pi" || provider === "codex-api" ? { provider } : {}),
-        ...(role === "assistant" && normalizeAiReferences(references).length
-          ? { references: normalizeAiReferences(references) }
-          : {}),
-      })),
+      [key]: messages.map(({ role, text, provider, references, attachments, unsupportedResources }) => {
+        const failures =
+          role === "assistant" && key !== "global" ? normalizeUnsupportedResources(unsupportedResources) : [];
+        return {
+          role,
+          text,
+          ...(role === "user" && normalizeAiAttachmentReceipts(attachments).length
+            ? { attachments: normalizeAiAttachmentReceipts(attachments) }
+            : {}),
+          ...(provider === "claude" || provider === "pi" || provider === "codex-api" ? { provider } : {}),
+          ...(role === "assistant" && normalizeAiReferences(references).length
+            ? { references: normalizeAiReferences(references) }
+            : {}),
+          ...(failures.length ? { unsupportedResources: failures } : {}),
+        };
+      }),
     };
   }
 

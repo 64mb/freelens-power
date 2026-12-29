@@ -300,11 +300,54 @@ describe("AI native log flow", () => {
       { text: "Done", tool: null },
     ]);
     const read = vi.fn().mockRejectedValue(new Error("example-sensitive"));
-    await runAiChat(request, () => ({ read }));
+    const events = vi.fn();
+    const result = await runAiChat(request, () => ({ read }), undefined, events);
+    const failure = {
+      method: "resources",
+      status: "unavailable",
+      reason: "UNSUPPORTED_RESOURCE",
+      unsupportedResource: { resource: "unknowns.example.com", issue: "unknownType" },
+    };
+    expect(result.reads?.[0]).toMatchObject(failure);
+    expect(events).toHaveBeenCalledWith(expect.objectContaining(failure));
     expect(prompts[1]).toContain("UNSUPPORTED_RESOURCE:");
     expect(prompts[2]).toContain("READ_UNAVAILABLE:");
     expect(read).toHaveBeenCalledOnce();
     expect(prompts.join("\n")).not.toContain("example-sensitive");
+  });
+
+  it("distinguishes missing types, mismatched APIs, invalid input and unsupported operations", async () => {
+    const tool = { method: "resources" };
+    mockTurns([
+      { text: "", tool: { ...tool, resource: "discovery" } },
+      {
+        text: "",
+        tool: [
+          tool,
+          { ...tool, resource: "deployments", apiVersion: "apps/v2", kind: "Deployment" },
+          { ...tool, resource: "pods/exec?private-input", kind: "Pod" },
+          { ...tool, apiVersion: "example.com/v1", kind: "Widget", namespace: "demo", name: "private-name" },
+        ],
+      },
+      { text: "", tool: [{ method: "pods", apiVersion: "apps/v1", kind: "Pod" }, { method: "nodes" }] },
+      { text: "Done", tool: null },
+    ]);
+    const read = vi.fn();
+    const discover = vi.fn().mockResolvedValue([
+      { resource: "widgets", apiVersion: "example.com/v1", kind: "Widget", namespaced: true, verbs: ["list"] },
+      { resource: "nodes", apiVersion: "v1", kind: "Node", namespaced: false, verbs: ["get"] },
+    ]);
+    const response = await runAiChat(request, () => ({ read, discover }));
+    expect(read).not.toHaveBeenCalled();
+    expect(response.reads?.slice(1).map((entry) => entry.unsupportedResource)).toEqual([
+      { issue: "missingType" },
+      { issue: "typeMismatch", resource: "deployments", apiVersion: "apps/v2", kind: "Deployment" },
+      { issue: "invalidType", kind: "Pod" },
+      { issue: "getUnsupported", apiVersion: "example.com/v1", kind: "Widget" },
+      { issue: "typeMismatch", method: "pods", resource: "pods", apiVersion: "apps/v1", kind: "Pod" },
+      { issue: "listUnsupported", method: "nodes", resource: "nodes" },
+    ]);
+    expect(JSON.stringify(response.reads)).not.toContain("private-");
   });
 
   it("stops awaiting a native read after cancellation without sending another model turn", async () => {

@@ -9,7 +9,9 @@
 - Use neutral examples in documentation and tests
 - Keep reference projects and experiments in `.research`, outside the shipped package
 - Run checks appropriate to each change and review accumulated changes periodically, rather than starting an expensive review for every small task
-- Build, pack, reinstall locally, restart Freelens and verify loading after each completed task
+- Build and pack changes, then verify installation, restarts and loading in an isolated Linux profile under Xvfb
+- Run all Freelens UI tests headlessly. On macOS use `pnpm test:e2e:headless` in Docker with Colima. Never launch, focus or restart desktop Freelens for testing
+- Reserve visible desktop interaction for release operations such as installing a published release. Keep development builds out of the user's profile
 - Preserve user settings during updates and restore host behavior when the extension is disabled
 
 ## Pull request descriptions
