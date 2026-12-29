@@ -6,6 +6,15 @@ import { join, resolve } from "node:path";
 import { _electron, type ElectronApplication, expect, type Frame, type Page, type TestInfo } from "@playwright/test";
 import { cleanupTestProxies } from "./proxy-cleanup";
 
+async function requireVirtualDisplay() {
+  const display = process.env.DISPLAY?.match(/^:(\d+)(?:\.\d+)?$/)?.[1];
+  if (process.platform === "linux" && display) {
+    const pid = (await readFile(`/tmp/.X${display}-lock`, "utf8").catch(() => "")).trim();
+    if (/^\d+$/.test(pid) && (await realpath(`/proc/${pid}/exe`).catch(() => "")).endsWith("/Xvfb")) return;
+  }
+  throw new Error("Freelens UI tests require Xvfb. Use pnpm test:e2e:headless or xvfb-run on Linux.");
+}
+
 export class FreelensSession {
   app!: ElectronApplication;
   window!: Page;
@@ -16,8 +25,7 @@ export class FreelensSession {
   private diagnostics = "";
 
   async start(info: TestInfo, options: { liveClaude?: boolean; isolatedConfig?: string } = {}) {
-    if (process.platform === "darwin" && process.env.E2E_ALLOW_VISIBLE_UI !== "1")
-      throw new Error("Run UI tests in Linux with Xvfb. Visible macOS tests require E2E_ALLOW_VISIBLE_UI=1.");
+    await requireVirtualDisplay();
     const executablePath = process.env.FREELENS_EXECUTABLE;
     const kubeconfig = process.env.KUBECONFIG;
     if (!executablePath || !kubeconfig || !process.env.EXTENSION_ARCHIVE) {

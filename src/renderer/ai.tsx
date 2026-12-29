@@ -6,12 +6,14 @@ import {
   AI_CHAT_CHANNEL,
   AI_PROGRESS_CHANNEL,
   AI_READ_ACTIVITY_CHANNEL,
+  type AiChatMessage,
   type AiProgressEvent,
   type AiReadActivityEvent,
 } from "../common/ai";
 import { normalizeAiAttachmentReceipts } from "../common/ai-attachments";
 import { AI_CANCEL_CHANNEL, attachedAiContext, normalizeAiReferences } from "../common/ai-extras";
 import { expandAiShortcut } from "../common/ai-shortcuts";
+import { aiChatHistory, normalizeUnsupportedResources } from "../common/ai-unsupported-resources";
 import { normalizeDashboardUrl } from "../common/dashboard";
 import { dashboardAiWidgets } from "../common/dashboard-ai";
 import { type AiMessage, AiPreferencesStore } from "../common/store/ai-preferences-store";
@@ -36,6 +38,7 @@ import {
   normalizeReadActivity,
   normalizeTimings,
   type ReadActivity,
+  SavedUnsupportedReads,
 } from "./ai-read-summary";
 import { AiResizeHandle, clampAiPanelWidth, DEFAULT_AI_PANEL_WIDTH } from "./ai-resize";
 import { AiStarterPrompts } from "./ai-shortcuts";
@@ -367,7 +370,12 @@ const AiHistory = observer(
               onOpened={onOpened}
             />
           )}
-          {message.role === "assistant" && activity[index] && <AiReadSummary {...activity[index]} />}
+          {message.role === "assistant" &&
+            (activity[index] ? (
+              <AiReadSummary {...activity[index]} />
+            ) : clusterId && message.unsupportedResources?.length ? (
+              <SavedUnsupportedReads types={message.unsupportedResources} />
+            ) : null)}
         </div>
       ))}
     </>
@@ -912,13 +920,16 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
     try {
       const response = await ipcRenderer.invoke(AI_CHAT_CHANNEL, {
         requestId,
-        messages: [...next.slice(0, -1), { role: "user" as const, text: payloadQuestion }]
-          .slice(-80)
-          .reduceRight<AiMessage[]>((tail, message) => {
-            if (tail.reduce((length, item) => length + item.text.length, 0) + message.text.length < 100_000)
-              tail.unshift({ role: message.role, text: message.text });
-            return tail;
-          }, []),
+        messages: aiChatHistory(
+          [...messages, { role: "user" as const, text: payloadQuestion }]
+            .slice(-80)
+            .reduceRight<AiChatMessage[]>((tail, message) => {
+              if (tail.reduce((length, item) => length + item.text.length, 0) + message.text.length < 100_000)
+                tail.unshift(message);
+              return tail;
+            }, []),
+          requestContext.clusterId,
+        ),
         context: requestContext,
         ...(terminalSnapshot ? { terminalSnapshot } : {}),
         workspace: isAiDashboardWorkspace() ? "dashboard" : isPowerLogsWorkspace() ? "power-logs" : undefined,
@@ -931,12 +942,16 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
       setFinding((current) => (current === activeFinding ? undefined : current));
       setTerminalAttachment((current) => (current === sentTerminal ? undefined : current));
       setActivity([]);
+      const reads: ReadActivity[] = Array.isArray(response.reads)
+        ? response.reads.flatMap((read: unknown) => normalizeReadActivity(read) ?? [])
+        : [];
+      const unsupportedResources = requestContext.clusterId
+        ? normalizeUnsupportedResources(reads.flatMap((read) => read.unsupportedResource ?? []))
+        : [];
       setAnswerActivity((previous) => ({
         ...previous,
         [next.length]: {
-          reads: Array.isArray(response.reads)
-            ? response.reads.flatMap((read: unknown) => normalizeReadActivity(read) ?? [])
-            : [],
+          reads,
           timings: normalizeTimings(response.timings),
         },
       }));
@@ -945,6 +960,7 @@ const AiChat = observer(({ isClusterDocument }: { isClusterDocument: () => boole
         {
           role: "assistant",
           text: response.text,
+          ...(unsupportedResources.length ? { unsupportedResources } : {}),
           provider:
             response.provider === "codex-api"
               ? "codex-api"

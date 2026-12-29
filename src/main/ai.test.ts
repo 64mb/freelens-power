@@ -66,6 +66,48 @@ describe("AI read boundary", () => {
     );
   });
 
+  it("recognizes exact built-in API groups before discovery without accepting unrelated groups or versions", () => {
+    const resource = "ingresses.networking.k8s.io";
+    const request = { method: "resources" as const, resource };
+    expect(aiReadQuery(request)).toEqual(aiReadQuery({ method: "resources", resource: "ingresses" }));
+    expect(aiReadPath(aiReadQuery(request))).toBe("/apis/networking.k8s.io/v1/ingresses");
+    expect(() => aiReadQuery({ ...request, apiVersion: "networking.k8s.io/v1beta1" })).toThrow("UNSUPPORTED_RESOURCE");
+    expect(() => aiReadQuery({ ...request, resource: "ingresses.example.com" })).toThrow("UNSUPPORTED_RESOURCE");
+    expect(() => aiReadQuery({ ...request, resource: "pods.metrics.k8s.io" })).toThrow("UNSUPPORTED_RESOURCE");
+    const discovered = {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "Ingress",
+      resource: "ingresses",
+      namespaced: true,
+      verbs: ["get" as const],
+    };
+    expect(() => aiReadQuery(request, [discovered])).toThrow("UNSUPPORTED_RESOURCE");
+  });
+
+  it("prefers the discovered version and verbs for a group-qualified built-in resource", () => {
+    const request = { method: "resources" as const, resource: "horizontalpodautoscalers.autoscaling" };
+    const discovered = {
+      apiVersion: "autoscaling/v1",
+      kind: "HorizontalPodAutoscaler",
+      resource: "horizontalpodautoscalers",
+      namespaced: true,
+      verbs: ["get" as const],
+    };
+    expect(aiReadQuery(request).apiVersion).toBe("autoscaling/v2");
+    expect(() => aiReadQuery(request, [discovered])).toThrow(expect.objectContaining({ issue: "listUnsupported" }));
+    const query = aiReadQuery({ ...request, name: "example", namespace: "demo" }, [discovered]);
+    expect(aiReadPath(query)).toBe("/apis/autoscaling/v1/namespaces/demo/horizontalpodautoscalers/example");
+  });
+
+  it("explains incomplete resource descriptions without inventing a missing type or version", () => {
+    expect(() => aiReadQuery({ method: "resources", apiVersion: "apps/v1" })).toThrow(
+      expect.objectContaining({ issue: "missingType" }),
+    );
+    expect(() => aiReadQuery({ method: "resources", kind: "Deployment" })).toThrow(
+      expect.objectContaining({ issue: "missingVersion" }),
+    );
+  });
+
   it("limits selectors to list query parameters on supported paths", () => {
     const labelSelector = "kubernetes.io/service-name=web";
     const query = aiReadQuery({ method: "resources", resource: "endpointslices", namespace: "default", labelSelector });

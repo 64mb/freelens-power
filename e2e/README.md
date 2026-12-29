@@ -24,7 +24,22 @@ node e2e/provision.mjs --cleanup
 
 Use a directory containing only the archive to test. Set `E2E_LANE=extended` for the extended project matrix. `pnpm type:check:e2e` checks harness types without launching the app. `pnpm test:e2e --list` verifies test discovery only and is not UI validation.
 
-For a macOS developer probe, use an installed official Freelens binary and create the dedicated `power-e2e` kind cluster with `--kubeconfig .e2e-runtime/kubeconfig` and the appropriate digest from the lock. Set the same environment variables, pointing `FREELENS_EXECUTABLE` at the app executable, and run without Xvfb. This does not establish Linux CI or macOS visual baseline coverage.
+## Headless tests from macOS
+
+Run the Linux app under Xvfb inside a local Docker container. The macOS test launcher refuses to start desktop Freelens. Keep the desktop app for published release operations.
+
+Install the project dependencies, Docker with Buildx and Colima. Start Colima if needed. The example uses its Docker context for one command, leaving the active context alone.
+
+```sh
+colima start --activate=false --save-config=false --cpu 4 --memory 6
+pnpm build
+mkdir -p .e2e-runtime/package
+pnpm pack --pack-destination .e2e-runtime/package
+export EXTENSION_ARCHIVE="$PWD/.e2e-runtime/package/64mb-freelens-power-$(node -p "require('./package.json').version").tgz"
+DOCKER_CONTEXT=colima pnpm test:e2e:headless ai.spec.ts
+```
+
+Omit `ai.spec.ts` to run the full suite. Set `E2E_LANE=extended` for both themes, restart checks and the second Kubernetes version. The runner verifies and caches the pinned ARM64 or AMD64 AppImage and kind binary, uses the installed Playwright packages and copies kubectl from a new kind node. It shares the disposable node's network namespace for loopback API access. Each run removes its own cluster and temporary inputs and keeps screenshots and reports under `.e2e-runtime/headless/power-e2e-*/`. The report stays closed. The container uses scripted providers only.
 
 ## Isolation and artifacts
 
@@ -36,7 +51,7 @@ Screenshots capture the extension search, drawer, Diagnostics, Relationships, se
 
 ## AI chat and container logs
 
-Run `pnpm test:e2e --grep 'AI chat'` with the isolated cluster, app and archive configured above. Smoke exercises the Codex protocol. The extended lane also exercises Claude and Pi in both display profiles. Each test installs the package, connects to kind, opens the chat panel, sends a question and checks the final rendered answer and read activity.
+Run `xvfb-run --auto-servernum pnpm test:e2e --grep 'AI chat'` with the isolated cluster, app and archive configured above. Smoke exercises the Codex protocol. The extended lane also exercises Claude and Pi in both display profiles. Each test installs the package, connects to kind, opens the chat panel, sends a question and checks the final rendered answer and read activity.
 
 The fixture creates a temporary namespace and a pod with two containers. The worker exits once with code 42. Each container instance generates its own random marker at runtime. The test compares the response against independent `kubectl logs` reads for the previous worker, current worker and sidecar, then deletes the namespace. Scripted runs also check the missing-container error, recovery with explicit container names and pod events. Only the fixture executables are on the chat process search path.
 
@@ -49,9 +64,9 @@ The extended scripted Codex diagnostics test asks two separate questions. It che
 Run a single provider against a disposable cluster containing only synthetic data. These commands send the prompt and requested cluster evidence to the selected provider and can incur usage charges. They require a signed-in CLI, use a single dark profile even in the extended lane and are rejected in CI. The live test uses a new Freelens profile and the selected local CLI account. It checks the three markers without forcing the model to make a failed read.
 
 ```sh
-E2E_AI_LIVE=codex pnpm test:e2e
-E2E_AI_LIVE=claude pnpm test:e2e
-E2E_AI_LIVE=pi E2E_AI_MODEL=openai-codex/gpt-6.3-astra pnpm test:e2e
+E2E_AI_LIVE=codex xvfb-run --auto-servernum pnpm test:e2e
+E2E_AI_LIVE=claude xvfb-run --auto-servernum pnpm test:e2e
+E2E_AI_LIVE=pi E2E_AI_MODEL=openai-codex/gpt-6.3-astra xvfb-run --auto-servernum pnpm test:e2e
 ```
 
 Codex uses `CODEX_HOME` or the default Codex directory. Pi uses `PI_CODING_AGENT_DIR` or the default Pi agent directory and requires a configured `provider/model` ID. The live Claude profile links the local CLI settings and managed policy files when present. Its Electron process receives the current username and supported Anthropic authentication, endpoint and certificate variables. Codex and Claude accept an optional `E2E_AI_MODEL` override. The tests never import the developer's kubeconfig or regular Freelens preferences.
@@ -60,13 +75,13 @@ Codex uses `CODEX_HOME` or the default Codex directory. Pi uses `PI_CODING_AGENT
 
 The Power Logs test creates a three-replica Deployment with two containers per Pod and a DaemonSet in a dedicated fixture namespace. BusyBox is pinned by digest and emits synthetic structured info/error records, warning lines and a nested credential sentinel. Fixture setup checks both the isolated context and local HTTPS API endpoint before applying resources and waits for both rollouts.
 
-The test opens Logs through native workload and Pod drawers, checks six Deployment sources and live polling, filters by message/level/container, expands structured fields and checks viewport geometry and bounded rendered rows. It creates a real temporary capture, runs native SQLite count and JSON extraction queries, cancels an expensive query and verifies reuse, exports NDJSON and checks its row count and Pod/container coverage, then deletes the capture. Export uses the real UI, IPC, SQLite worker and file writing; only the native save dialog response is replaced with an isolated profile path and restored afterward. It reviews redacted evidence, attaches it to AI context without sending a message, checks DaemonSet and Pod container selection, opens a native Pod log tab, and verifies the native Logs action returns when Power Logs is disabled. The extended lane also checks persisted Power Logs disablement and AI enablement after restarting the application. Run this case alone with `pnpm test:e2e --grep 'Power Logs'` after the normal provisioning and packing steps.
+The test opens Logs through native workload and Pod drawers, checks six Deployment sources and live polling, filters by message/level/container, expands structured fields and checks viewport geometry and bounded rendered rows. It creates a real temporary capture, runs native SQLite count and JSON extraction queries, cancels an expensive query and verifies reuse, exports NDJSON and checks its row count and Pod/container coverage, then deletes the capture. Export uses the real UI, IPC, SQLite worker and file writing; only the native save dialog response is replaced with an isolated profile path and restored afterward. It reviews redacted evidence, attaches it to AI context without sending a message, checks DaemonSet and Pod container selection, opens a native Pod log tab, and verifies the native Logs action returns when Power Logs is disabled. The extended lane also checks persisted Power Logs disablement and AI enablement after restarting the application. Run this case alone with `xvfb-run --auto-servernum pnpm test:e2e --grep 'Power Logs'` after the normal provisioning and packing steps.
 
 These assertions are automated coverage, not a claim that every platform/project has passed. The Power Logs UI case does not exercise native operating-system save dialog interaction, historical container restarts, workload ownership changes, fair-poll delivery from every source, capture expiry or storage limits, query result pagination, or every supported workload kind. Those require separate explicit cases; unit tests cover additional collector, backend and renderer behavior. Screenshots remain review artifacts rather than pixel baselines.
 
 ## Helm
 
-The Helm smoke test creates two synthetic Helm release Secrets in its own namespace, with a latest Failed revision and an older Deployed revision. Fixture writes and cleanup require explicit test environment variables, the isolated kind context and a local HTTPS API endpoint. The test verifies default-off behavior, native sidebar fallback, opt-in release listing, background App Version, historical read-only YAML, Latest and Last deployed comparison baselines, cancellation of native rollback confirmation, and Read only hiding edit actions. It checks that cancellation leaves exactly the two fixture revisions. Run it alone with `pnpm test:e2e --grep 'Helm native fallback'` after provisioning and packing.
+The Helm smoke test creates two synthetic Helm release Secrets in its own namespace, with a latest Failed revision and an older Deployed revision. Fixture writes and cleanup require explicit test environment variables, the isolated kind context and a local HTTPS API endpoint. The test verifies default-off behavior, native sidebar fallback, opt-in release listing, background App Version, historical read-only YAML, Latest and Last deployed comparison baselines, cancellation of native rollback confirmation, and Read only hiding edit actions. It checks that cancellation leaves exactly the two fixture revisions. Run it alone with `xvfb-run --auto-servernum pnpm test:e2e --grep 'Helm native fallback'` after provisioning and packing.
 
 The CI smoke test does not execute Helm upgrade or rollback mutations. Mutation guards, stale identities, cancellation and concurrency have focused unit coverage; real mutation checks require a separate explicitly isolated chart fixture. Visual screenshots are review evidence, not pixel baselines.
 
@@ -76,19 +91,13 @@ The current executable lane covers double Shift and keyboard search, a result be
 
 ### Desktop-safe UI testing
 
-Run routine UI checks on Linux with a virtual display, including when driving them from macOS through a local container:
-
-```sh
-xvfb-run --auto-servernum --server-args='-screen 0 1600x1100x24' pnpm test:e2e
-```
-
-The CI UI workflow already uses Xvfb. Local macOS UI runs are blocked by default because Electron opens real windows and can interrupt other desktop activity. Set `E2E_ALLOW_VISIBLE_UI=1` only when visible testing is explicitly intended. Unit tests, type checks, builds and packaging do not open windows.
+Use the headless runner on macOS and `xvfb-run --auto-servernum pnpm test:e2e` on a provisioned Linux host. The launcher checks the local display lock and its Xvfb process before starting Electron. The CI UI workflow already uses Xvfb.
 
 On Linux, closing the isolated app also terminates native Kubernetes proxies only when both the executable name and the exact temporary test-profile environment match. This prevents inherited proxy pipes from delaying Playwright shutdown and leaves other app instances untouched.
 
 ## Dashboard scrollbars
 
-The Dashboard case uses a loopback website with overflowing content and an image response held until cleanup. After an initial complete load, it refreshes the card and checks scrollbar visibility while the next document remains interactive with unfinished resources. It verifies hidden grid scrollbars, visible expanded scrollbars, restoration after collapse, and live pinned-window size changes across XS, S, M, L and XL. It closes the pinned window and the isolated profile without connecting to a cluster or contacting external websites. Run it alone with `pnpm test:e2e --grep "Dashboard scrollbar"`. These checks cover native document scrollbars, not custom website scroll controls, nested frames or shadow DOM.
+The Dashboard case uses a loopback website with overflowing content and an image response held until cleanup. After an initial complete load, it refreshes the card and checks scrollbar visibility while the next document remains interactive with unfinished resources. It verifies hidden grid scrollbars, visible expanded scrollbars, restoration after collapse, and live pinned-window size changes across XS, S, M, L and XL. It closes the pinned window and the isolated profile without connecting to a cluster or contacting external websites. Run it alone with `xvfb-run --auto-servernum pnpm test:e2e --grep "Dashboard scrollbar"`. These checks cover native document scrollbars, not custom website scroll controls, nested frames or shadow DOM.
 
 ## Catalog and kubeconfig editing
 

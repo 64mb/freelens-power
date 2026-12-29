@@ -1,6 +1,7 @@
 import { redactKubernetesPayload } from "../common/ai-resource-payload";
 import { AiReadError } from "./ai-read-errors";
 
+import type { AiUnsupportedResource } from "../common/ai-unsupported-resources";
 import type { AiLogQuery } from "./ai-logs";
 
 export interface AiReadQuery {
@@ -29,7 +30,7 @@ export interface AiDiscoveredResource {
 }
 
 export class AiUnsupportedResourceError extends AiReadError {
-  constructor() {
+  constructor(readonly issue: AiUnsupportedResource["issue"] = "invalidType") {
     super("UNSUPPORTED_RESOURCE");
   }
 }
@@ -85,6 +86,13 @@ const resources: Record<string, { apiVersion: string; kind: string; namespaced: 
   "clusterissuers.cert-manager.io": { apiVersion: "cert-manager.io/v1", kind: "ClusterIssuer", namespaced: false },
 };
 
+// accept the same group-qualified plurals before and after discovery
+const knownResources = new Map(Object.entries(resources));
+for (const [plural, definition] of Object.entries(resources)) {
+  const [group, version] = definition.apiVersion.split("/");
+  if (version && !plural.includes(".")) knownResources.set(`${plural}.${group}`, definition);
+}
+
 function identifier(value: unknown): string {
   if (typeof value !== "string" || !/^[a-z0-9][a-z0-9.-]{0,252}$/.test(value)) {
     throw new AiReadError("INVALID_QUERY");
@@ -97,13 +105,14 @@ export function aiReadQuery(request: AiReadRequest, catalog: AiDiscoveredResourc
     throw new Error("Unsupported read method");
   if (request.method === "logs") throw new AiReadError("INVALID_QUERY");
   const resource = request.method === "resources" ? request.resource : request.method;
+  if (!resource && !request.kind) throw new AiUnsupportedResourceError("missingType");
+  if (!resource && !request.apiVersion) throw new AiUnsupportedResourceError("missingVersion");
   const known =
-    resource && Object.hasOwn(resources, resource)
-      ? resources[resource]
-      : Object.values(resources).find((item) => request.apiVersion === item.apiVersion && request.kind === item.kind);
+    knownResources.get(resource ?? "") ??
+    Object.values(resources).find((item) => request.apiVersion === item.apiVersion && request.kind === item.kind);
   // default to core [pods] and [nodes] even if discovery also returned metrics with the same plural
   const discovered = catalog.find((item) => {
-    if (known && (request.method !== "resources" || !request.apiVersion))
+    if (known && (request.method !== "resources" || (!request.apiVersion && !resource?.includes("."))))
       return item.apiVersion === known.apiVersion && item.kind === known.kind;
     if (request.apiVersion && item.apiVersion !== request.apiVersion) return false;
     if (request.kind && item.kind !== request.kind) return false;
@@ -111,13 +120,14 @@ export function aiReadQuery(request: AiReadRequest, catalog: AiDiscoveredResourc
     return resource === item.resource || resource === `${item.resource}.${item.apiVersion.split("/")[0]}`;
   });
   const definition = discovered ?? known;
+  if (!definition) throw new AiUnsupportedResourceError("unknownType");
   if (
-    !definition ||
     (request.apiVersion && request.apiVersion !== definition.apiVersion) ||
     (request.kind && request.kind !== definition.kind)
   )
-    throw new AiUnsupportedResourceError();
-  if (discovered && !discovered.verbs.includes(request.name ? "get" : "list")) throw new AiUnsupportedResourceError();
+    throw new AiUnsupportedResourceError("typeMismatch");
+  if (discovered && !discovered.verbs.includes(request.name ? "get" : "list"))
+    throw new AiUnsupportedResourceError(request.name ? "getUnsupported" : "listUnsupported");
   const query: AiReadQuery = { apiVersion: definition.apiVersion, kind: definition.kind };
   query.resource =
     discovered?.resource ??
@@ -125,7 +135,7 @@ export function aiReadQuery(request: AiReadRequest, catalog: AiDiscoveredResourc
       .find(([, item]) => item === definition)?.[0]
       .split(".")[0];
   if (resource && resource !== query.resource && resource !== `${query.resource}.${query.apiVersion.split("/")[0]}`)
-    throw new AiUnsupportedResourceError();
+    throw new AiUnsupportedResourceError("typeMismatch");
   if (request.name != null) query.name = identifier(request.name);
   if (request.namespace != null) {
     if (!definition.namespaced) throw new AiReadError("INVALID_QUERY");

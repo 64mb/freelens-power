@@ -47,7 +47,46 @@ function diagnosticTurn([, method, name, namespace]) {
   return { tool: null, text: result.replicas.map((replica) => `${replica.name} ${marker(replica.logs)}`).join("\n") };
 }
 
+function unsupportedTurn(messages) {
+  const type = { resource: "widgets.example.com", apiVersion: "example.com/v1", kind: "Widget" };
+  if (messages.length === 1) {
+    if (!reads.length)
+      return {
+        tool: [
+          {
+            method: "resources",
+            ...type,
+            namespace: "private-example",
+            fieldSelector: "metadata.name=hidden-example",
+          },
+          { method: "resources", resource: "ingresses.networking.k8s.io", namespace: "default" },
+        ],
+        text: "",
+      };
+    if (!reads[0].error?.startsWith("UNSUPPORTED_RESOURCE:") || !Array.isArray(reads[1]?.items))
+      throw new Error("Expected one unsupported resource and a successful Ingress list");
+    return { tool: null, text: "The read failed." };
+  }
+  const assistant = messages[1];
+  const history = assistant.unsupportedResources;
+  if (
+    reads.length ||
+    assistant.role !== "assistant" ||
+    history?.length !== 1 ||
+    !Object.entries(type).every(([key, value]) => history[0][key] === value) ||
+    /namespace|selector|private-example|hidden-example|ingresses/i.test(JSON.stringify(messages))
+  )
+    throw new Error("Expected only the unsupported resource type in chat history");
+  const { resource, apiVersion, kind } = history[0];
+  const text = messages.at(-1).text === "Which type?" ? `${resource} ${apiVersion} ${kind}` : "Unsupported type.";
+  return { tool: null, text };
+}
+
 function nextTurn() {
+  const { messages } = JSON.parse(prompt.split("\nConversation: ")[1].split("\n")[0]);
+  if (messages[0].text === "Probe unsupported access") return unsupportedTurn(messages);
+  if (messages.at(-1).text === "Which type?" && messages.length === 1 && !messages[0].unsupportedResources)
+    return { tool: null, text: "No prior reads." };
   const request = [...prompt.matchAll(/Probe (diagnose|compare) ([a-z0-9-]+) in (power-ai-[\da-f-]+)/g)].at(-1);
   if (request) return diagnosticTurn(request);
   if (!namespace || !labelSelector) throw new Error("Missing probe request");

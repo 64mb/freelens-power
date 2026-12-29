@@ -1,4 +1,9 @@
 import { AI_READ_FAILURES, type AiChatTimings, type AiReadActivityEvent } from "../common/ai";
+import {
+  AI_RESOURCE_ISSUES,
+  type AiUnsupportedResource,
+  normalizeUnsupportedResource,
+} from "../common/ai-unsupported-resources";
 import { AiIcon } from "./ai-icon";
 import { NativeTooltip } from "./native-tooltip";
 
@@ -13,11 +18,17 @@ export function normalizeReadActivity(value: unknown, live = false): ReadActivit
   const read: ReadActivity = { method, status };
   if (status === "unavailable" && typeof reason === "string" && Object.hasOwn(AI_READ_FAILURES, reason))
     read.reason = reason;
-  for (const key of ["readId", "namespace", "name", "container", "resource"] as const) {
+  if (typeof source.readId === "string" && /^[a-zA-Z0-9._/-]{1,253}$/.test(source.readId)) read.readId = source.readId;
+  if (validCount(source.durationMs)) read.durationMs = source.durationMs;
+  if (read.reason === "UNSUPPORTED_RESOURCE") {
+    read.unsupportedResource = normalizeUnsupportedResource(source.unsupportedResource);
+    if (read.unsupportedResource) return read;
+  }
+  for (const key of ["namespace", "name", "container", "resource"] as const) {
     const field = source[key];
     if (typeof field === "string" && /^[a-zA-Z0-9._/-]{1,253}$/.test(field)) read[key] = field;
   }
-  for (const key of ["sinceSeconds", "sampledNonemptyLines", "durationMs"] as const) {
+  for (const key of ["sinceSeconds", "sampledNonemptyLines"] as const) {
     if (validCount(source[key])) read[key] = source[key];
   }
   if (typeof source.previous === "boolean") read.previous = source.previous;
@@ -62,8 +73,14 @@ function ReadActivityLabel({ read, sharedNamespace }: { read: ReadActivity; shar
       : status;
   const label = `${method} · ${detail}`;
   const lines = read.sampledNonemptyLines;
-  const target = [read.resource, !sharedNamespace && read.namespace, read.name].filter(Boolean).join("/");
+  const type = read.unsupportedResource;
+  const target = type
+    ? ((method === "resources" ? type.resource : undefined) ?? type.kind ?? type.apiVersion)
+    : [read.resource, !sharedNamespace && read.namespace, read.name].filter(Boolean).join("/");
   const context = [
+    type?.kind && type.kind !== target && type.kind,
+    type?.apiVersion && type.apiVersion !== target && type.apiVersion,
+    type && AI_RESOURCE_ISSUES[type.issue],
     read.container && `container ${read.container}`,
     read.previous !== undefined && (read.previous ? "previous" : "current"),
     read.sinceSeconds !== undefined && `last ${period(read.sinceSeconds)}`,
@@ -72,7 +89,17 @@ function ReadActivityLabel({ read, sharedNamespace }: { read: ReadActivity; shar
     .filter(Boolean)
     .join(" · ");
   return (
-    <NativeTooltip title={reason ? AI_READ_FAILURES[reason] : target || context ? undefined : label}>
+    <NativeTooltip
+      title={
+        type
+          ? AI_RESOURCE_ISSUES[type.issue]
+          : reason
+            ? AI_READ_FAILURES[reason]
+            : target || context
+              ? undefined
+              : label
+      }
+    >
       <span data-method={method} data-status={status}>
         <AiIcon
           material={status === "reading" ? "sync" : status === "ok" ? "check_circle_outline" : "error_outline"}
@@ -102,6 +129,27 @@ function revealExpandedReads(details: HTMLDetailsElement) {
 export interface AnswerActivity {
   reads: ReadActivity[];
   timings?: AiChatTimings;
+}
+
+export function SavedUnsupportedReads({ types }: { types: AiUnsupportedResource[] }) {
+  return (
+    <details className="power-ai-read-activity" onToggle={(event) => revealExpandedReads(event.currentTarget)}>
+      <summary>
+        {types.length} unsupported {types.length === 1 ? "request" : "requests"}
+      </summary>
+      {types.map((unsupportedResource, index) => (
+        <ReadActivityLabel
+          key={index}
+          read={{
+            method: unsupportedResource.method ?? "resources",
+            status: "unavailable",
+            reason: "UNSUPPORTED_RESOURCE",
+            unsupportedResource,
+          }}
+        />
+      ))}
+    </details>
+  );
 }
 
 export function AiReadSummary({ reads, timings }: AnswerActivity) {

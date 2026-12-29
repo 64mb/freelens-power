@@ -603,6 +603,66 @@ describe("AI chat", () => {
     expect(document.querySelector(".power-ai-read-activity")).toBeNull();
   });
 
+  it("retains the original pod and node methods when rejected reads are restored", async () => {
+    window.history.replaceState({}, "", "/overview");
+    const types = [
+      { method: "pods", issue: "typeMismatch", resource: "pods", apiVersion: "apps/v1", kind: "Pod" },
+      { method: "nodes", issue: "listUnsupported", resource: "nodes" },
+    ];
+    mocks.invoke.mockResolvedValueOnce({
+      text: "Two failures",
+      reads: types.map((type) => ({
+        method: type.method,
+        status: "unavailable",
+        reason: "UNSUPPORTED_RESOURCE",
+        unsupportedResource: type,
+      })),
+    });
+    stop = startAiChat(() => true);
+    fireEvent.click(screen.getByLabelText("Open AI assistant"));
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Inspect resources" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send" })));
+    expect(mocks.preferences.conversations["cluster-a"][1].unsupportedResources).toEqual(types);
+    stop();
+    stop = startAiChat(() => true);
+    fireEvent.click(screen.getByLabelText("Open AI assistant"));
+    fireEvent.click(screen.getByText("2 unsupported requests"));
+    expect(screen.getByText("pods · unsupported resource · Pod")).toBeTruthy();
+    expect(screen.getByText("nodes · unsupported resource")).toBeTruthy();
+  });
+
+  it("shows saved rejected types after loading a conversation and keeps them scoped to the cluster", async () => {
+    window.history.replaceState({}, "", "/overview");
+    const unsupportedResources = [
+      { issue: "missingType" as const },
+      { issue: "unknownType" as const, apiVersion: "example.com/v1", kind: "Widget" },
+    ];
+    mocks.preferences.conversations["cluster-a"] = [{ role: "assistant", text: "Two failures", unsupportedResources }];
+    stop = startAiChat(() => true);
+    fireEvent.click(screen.getByLabelText("Open AI assistant"));
+    fireEvent.click(screen.getByText("2 unsupported requests"));
+    expect(screen.getByText("No resource type supplied")).toBeTruthy();
+    expect(screen.getByText("resources · unsupported resource · Widget")).toBeTruthy();
+    expect(screen.getByText(/example.com\/v1 · Type not recognized/)).toBeTruthy();
+    const select = (clusterId: string) =>
+      act(() => {
+        mocks.clusterId = clusterId;
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+    try {
+      select("cluster-b");
+      expect(screen.queryByText("2 unsupported requests")).toBeNull();
+      fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Which type?" } });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send" })));
+      expect(JSON.stringify(mocks.invoke.mock.calls[0])).not.toContain("Widget");
+    } finally {
+      select("cluster-a");
+    }
+    expect(screen.getByText("2 unsupported requests")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("New chat"));
+    expect(screen.queryByText("2 unsupported requests")).toBeNull();
+  });
+
   it("distinguishes namespaces and reveals only clipped details when expanded", async () => {
     mocks.invoke.mockResolvedValueOnce({
       text: "Results",

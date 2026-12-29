@@ -29,6 +29,28 @@ it("retains existing CLI preferences while separately roundtripping the API prov
   expect(restored.toJSON()).toEqual(store.toJSON());
 });
 
+it("restores only the rejected type on the original cluster answer and clears it with the conversation", () => {
+  const store = new AiPreferencesStore();
+  const type = { issue: "unknownType" as const, resource: "widgets.example.com" };
+  const unsupportedResources = [{ ...type, namespace: "private-example", labelSelector: "app=private-name" }];
+  const question = { role: "user" as const, text: "Check resources" };
+  const reply = { role: "assistant" as const, text: "Read failed" };
+  const messages = [
+    { ...question, unsupportedResources },
+    { ...reply, unsupportedResources },
+  ];
+  store.setMessages("example", messages);
+  store.setMessages("global", messages);
+  const restored = new AiPreferencesStore();
+  restored.fromStore(store.toJSON());
+  expect(restored.toJSON().conversations).toEqual({
+    example: [question, { ...reply, unsupportedResources: [type] }],
+    global: [question, reply],
+  });
+  restored.setMessages("example", []);
+  expect(JSON.stringify(restored.toJSON().conversations)).not.toContain("unsupportedResources");
+});
+
 it("keeps keys outside normal settings and restores API defaults for older preferences", () => {
   const store = new AiPreferencesStore();
   store.fromStore({
